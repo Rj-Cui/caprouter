@@ -63,7 +63,7 @@ TOOLS: list[dict[str, Any]] = [
                 "min_coverage": {"type": "number", "description": "Min token coverage."},
                 "include_unavailable": {"type": "boolean", "default": False},
                 "record_gap": {"type": "boolean", "default": False},
-                "prefer_host": {"type": "boolean", "default": True, "description": "Prefer host-loadable matches; switch when top match is another host."},
+                "prefer_host": {"type": "boolean", "default": True, "description": "Rank host-loadable matches first."},
             },
             "required": ["task"]
         }
@@ -79,7 +79,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_invoke",
-        "description": "Invoke a capability. Prompt mode returns content path and instructions; command mode needs explicit permissions.",
+        "description": "Invoke a capability. Prompt mode returns a path; command mode needs permission.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -88,7 +88,7 @@ TOOLS: list[dict[str, Any]] = [
                 "cwd": {"type": "string"},
                 "timeout": {"type": "integer", "minimum": 1, "maximum": 600, "default": 60},
                 "allow_execute": {"type": "boolean", "default": False},
-                "allow_external_content": {"type": "boolean", "default": False, "description": "Allow prompt-mode content outside the capability dir/workspace; only with user approval."},
+                "allow_external_content": {"type": "boolean", "default": False, "description": "Allow prompt-mode content outside the workspace; user approval required."},
             },
             "required": ["id"]
         }
@@ -154,7 +154,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_probe",
-        "description": "Run deterministic probes for one capability or the registry. Command probes need check.allow plus permissions; host tasks return pending.",
+        "description": "Run deterministic probes. Command probes need check.allow plus permission; host tasks return pending.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -168,7 +168,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_probe_record",
-        "description": "Record a host-executed probe result; becomes behavioral evidence.",
+        "description": "Record a host-run probe result as behavioral evidence.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -222,7 +222,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_install",
-        "description": "Install a LOCAL skill/plugin/project from a dir or ZIP. Returns a preview unless approve=true; then call again with approve=true and approve_hash from the preview. Remote fetch/install is CLI-only.",
+        "description": "Install a LOCAL skill/plugin/project from a dir or ZIP. Preview unless approve=true; then re-call with approve_hash. Remote install is CLI-only.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -236,11 +236,11 @@ TOOLS: list[dict[str, Any]] = [
                 "link_host": {
                     "type": "boolean",
                     "default": True,
-                    "description": "After a successful install, copy the skill into the current host's skill root so the host can load it immediately. Only skills are linked.",
+                    "description": "Copy the skill into the current host skill root so it loads immediately.",
                 },
                 "host_root": {
                     "type": "string",
-                    "description": "Override the host skill root used for linking.",
+                    "description": "Override the host skill root.",
                 }
             },
             "required": ["source"]
@@ -248,7 +248,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_uninstall",
-        "description": "Preview removing a managed capability by default. Set yes=true only after explicit user confirmation; the copy moves to installed/.trash and the original external path is untouched. With unlink_host (default true) the host-side copy is removed too, unless it was modified locally.",
+        "description": "Preview removing a managed capability; set yes=true after user confirmation. Copy moves to installed/.trash; the external original is untouched.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -257,16 +257,16 @@ TOOLS: list[dict[str, Any]] = [
                 "unlink_host": {
                     "type": "boolean",
                     "default": True,
-                    "description": "Also remove the copy in the current host's skill root.",
+                    "description": "Also remove the host-side copy.",
                 },
                 "force": {
                     "type": "boolean",
                     "default": False,
-                    "description": "Delete the host copy even when it differs from the installed copy.",
+                    "description": "Remove the host copy even if modified locally.",
                 },
                 "host_root": {
                     "type": "string",
-                    "description": "Override the host skill root used for unlinking.",
+                    "description": "Override the host skill root.",
                 }
             },
             "required": ["id"]
