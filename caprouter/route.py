@@ -101,8 +101,19 @@ def normalize_text(text: Any) -> str:
     return unicodedata.normalize("NFKC", str(text or "")).lower()
 
 
+#: Bounded memo for tokenize(); entries dominate and their text rarely changes.
+_TOKEN_CACHE: dict[str, tuple[str, ...]] = {}
+_TOKEN_CACHE_MAX = 8192
+
+
 def tokenize(text: Any) -> list[str]:
-    lowered = normalize_text(text)
+    # Memoise on the raw text: a registry entry's token vector is stable across
+    # queries, and recomputing it per entry per search dominates large registries.
+    key = text if isinstance(text, str) else str(text or "")
+    cached = _TOKEN_CACHE.get(key)
+    if cached is not None:
+        return list(cached)
+    lowered = normalize_text(key)
     tokens: list[str] = []
     for word in _TOKEN_RE.findall(lowered):
         if word in STOPWORDS:
@@ -121,6 +132,8 @@ def tokenize(text: Any) -> list[str]:
             bigram = run[index : index + 2]
             if bigram not in STOPWORDS:
                 tokens.append(bigram)
+    if len(_TOKEN_CACHE) < _TOKEN_CACHE_MAX:
+        _TOKEN_CACHE[key] = tuple(tokens)
     return tokens
 
 

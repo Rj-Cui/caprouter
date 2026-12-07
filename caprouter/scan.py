@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+from .knowledge import scan_knowledge_root
 from .mcp_inventory import scan_mcp_servers
 from .paths import CONFIG_DIR, builtin_skill_root, default_plugin_roots, default_skill_roots, installed_root
 from .util import hash_tree, now_iso, parse_frontmatter, read_json, sha256_text, split_keywords, write_json_atomic
@@ -1256,6 +1257,7 @@ def build_registry(
     scanned_projects: list[dict[str, Any]] | None = None,
     scan_budget: dict[str, Any] | None = None,
     include_mcp: bool = True,
+    knowledge_roots: list[Path] | None = None,
 ) -> dict[str, Any]:
     workspace = Path(workspace)
     if skill_roots is None:
@@ -1276,6 +1278,8 @@ def build_registry(
         entries.extend(scan_skill_root(root))
     for root in plugin_roots:
         entries.extend(scan_plugin_root(root))
+    for root in knowledge_roots or []:
+        entries.extend(scan_knowledge_root(root))
     if include_agents:
         entries.extend(scan_agents())
     if include_mcp:
@@ -1372,6 +1376,7 @@ def build_registry(
             "skills": [str(item) for item in skill_roots],
             "plugins": [str(item) for item in plugin_roots],
             "projects": [str(item) for item in project_roots],
+            "knowledge": [str(item) for item in (knowledge_roots or [])],
         },
         "stats": {"total": len(merged), **stats},
         "entries": merged,

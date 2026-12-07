@@ -83,10 +83,28 @@ def gaps_path(workspace: Path | str) -> Path:
     return bus_dir(workspace) / "gaps.jsonl"
 
 
+#: Parsed registry cache, keyed by path and invalidated by (mtime_ns, size).
+#: The MCP server is a long-lived process, so without this every search
+#: re-parses the whole registry file (364 KB / ~16 ms at 500 knowledge docs).
+_REGISTRY_CACHE: dict[str, tuple[tuple[int, int], list[dict[str, Any]]]] = {}
+
+
 def load_entries(workspace: Path | str) -> list[dict[str, Any]]:
-    data = read_json(bus_dir(workspace) / "registry.json", {})
+    path = bus_dir(workspace) / "registry.json"
+    try:
+        stat = path.stat()
+    except OSError:
+        return []
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    key = str(path)
+    cached = _REGISTRY_CACHE.get(key)
+    if cached is not None and cached[0] == stamp:
+        return list(cached[1])
+    data = read_json(path, {})
     entries = data.get("entries") if isinstance(data, dict) else None
-    return [item for item in (entries or []) if isinstance(item, dict)]
+    rows = [item for item in (entries or []) if isinstance(item, dict)]
+    _REGISTRY_CACHE[key] = (stamp, rows)
+    return list(rows)
 
 
 def load_overlay(workspace: Path | str) -> dict[str, Any]:
@@ -635,6 +653,14 @@ def invoke_capability(
         return {"schema": INVOKE_SCHEMA, "status": "not_found", "id": capability_id}
 
     invoke = card.get("invoke") or {}
+    if (
+        str(invoke.get("mode") or "none") == "none"
+        and str(card.get("type")) == "knowledge"
+        and card.get("path")
+    ):
+        # Knowledge documents are read-only prompt content: the document itself
+        # is the payload, so no separate invoke block is stored in the registry.
+        invoke = {"mode": "prompt", "content_path": str(card.get("path"))}
     mode = str(invoke.get("mode") or "none")
     if mode == "prompt":
         raw_content_path = str(invoke.get("content_path") or "").strip()

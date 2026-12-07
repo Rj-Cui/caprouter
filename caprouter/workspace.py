@@ -21,6 +21,7 @@ from .scan import (
     build_registry,
     scan_agents,
 )
+from .knowledge import knowledge_roots
 from .util import now_iso, write_json_atomic
 
 DEFAULT_SCAN_CONFIG = {
@@ -96,6 +97,7 @@ def refresh_registry(
     )
     scan_config = config.get("scan") if isinstance(config.get("scan"), dict) else {}
     project_roots = [Path(item) for item in (scan_config.get("project_roots") or [])]
+    kb_roots = knowledge_roots(workspace, config)
     registry = build_registry(
         workspace,
         skill_roots=skill_roots,
@@ -105,6 +107,7 @@ def refresh_registry(
         scanned_projects=scanned_projects,
         scan_budget=scan_config,
         include_mcp=bool(scan_config.get("mcp_hosts", True)),
+        knowledge_roots=kb_roots,
     )
     write_json_atomic(registry_path(workspace), registry)
     return registry
