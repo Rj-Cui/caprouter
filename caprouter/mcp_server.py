@@ -49,32 +49,28 @@ PROTOCOL_VERSION = "2025-06-18"
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "capability_search",
-        "description": "Find local capabilities (skills, plugins, projects, scripts, CLI agents) for a task. Returns top candidates, confidence, and an abstain decision when nothing fits.",
+        "description": "Find local capabilities for a task. Returns top candidates, confidence, or abstain.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task": {"type": "string", "description": "The subtask or need, in natural language."},
+                "task": {"type": "string", "description": "Task or need."},
                 "top": {"type": "integer", "minimum": 1, "maximum": 20, "default": 5},
-                "types": {"type": "array", "items": {"type": "string"}, "description": "Filter by capability type."},
-                "capabilities": {"type": "array", "items": {"type": "string"}, "description": "Required capability tags, e.g. retrieve or verify."},
-                "domains": {"type": "array", "items": {"type": "string"}, "description": "Filter by domain, e.g. research or office."},
-                "min_confidence": {"type": "number", "description": "Override the abstain threshold."},
-                "min_margin": {"type": "number", "description": "Override the top-1/top-2 margin threshold."},
-                "min_coverage": {"type": "number", "description": "Minimum query-token coverage for the top candidate."},
+                "types": {"type": "array", "items": {"type": "string"}, "description": "Type filter."},
+                "capabilities": {"type": "array", "items": {"type": "string"}, "description": "Required tags."},
+                "domains": {"type": "array", "items": {"type": "string"}, "description": "Domain filter."},
+                "min_confidence": {"type": "number", "description": "Abstain threshold."},
+                "min_margin": {"type": "number", "description": "Margin threshold."},
+                "min_coverage": {"type": "number", "description": "Min token coverage."},
                 "include_unavailable": {"type": "boolean", "default": False},
                 "record_gap": {"type": "boolean", "default": False},
-                "prefer_host": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": "Rank candidates loadable by the current host first and switch the selection when the top match belongs to another host.",
-                }
+                "prefer_host": {"type": "boolean", "default": True, "description": "Prefer host-loadable matches; switch when top match is another host."},
             },
             "required": ["task"]
         }
     },
     {
         "name": "capability_get",
-        "description": "Get the full Capability Card (manifest, examples, probe, stats, invoke contract) for one capability.",
+        "description": "Get the full Capability Card for one capability.",
         "inputSchema": {
             "type": "object",
             "properties": {"id": {"type": "string"}},
@@ -83,34 +79,30 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_invoke",
-        "description": "Invoke a capability. Prompt-mode capabilities return their content path and instructions; command-mode capabilities require explicit execution permissions.",
+        "description": "Invoke a capability. Prompt mode returns content path and instructions; command mode needs explicit permissions.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "id": {"type": "string"},
-                "input": {"type": "string", "description": "Prompt or input passed to the capability."},
+                "input": {"type": "string", "description": "Capability input."},
                 "cwd": {"type": "string"},
                 "timeout": {"type": "integer", "minimum": 1, "maximum": 600, "default": 60},
                 "allow_execute": {"type": "boolean", "default": False},
-                "allow_external_content": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Explicitly allow a prompt-mode content_path outside the capability directory and workspace. Keep false unless the user approved reading that file.",
-                }
+                "allow_external_content": {"type": "boolean", "default": False, "description": "Allow prompt-mode content outside the capability dir/workspace; only with user approval."},
             },
             "required": ["id"]
         }
     },
     {
         "name": "capability_verify",
-        "description": "Run deterministic acceptance checks on an artifact (length, item counts, format, JSON, claim ledger, hash). No LLM is called.",
+        "description": "Run deterministic acceptance checks on an artifact. No LLM is called.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "artifact_path": {"type": "string"},
                 "text": {"type": "string"},
                 "acceptance": {
-                    "description": "A list of criteria. Each item can be a string or a structured check object.",
+                    "description": "Criteria: strings or structured checks.",
                     "anyOf": [
                         {"type": "array", "items": {}},
                         {"type": "object"},
@@ -123,7 +115,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_record_outcome",
-        "description": "Record the outcome of a capability invocation so future routing can rank by empirical success and human-edit cost.",
+        "description": "Record an invocation outcome for empirical routing.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -140,7 +132,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_record_gap",
-        "description": "Record a missing capability so it can be added to the roadmap instead of being improvised.",
+        "description": "Record a missing capability for the roadmap.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -162,11 +154,11 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_probe",
-        "description": "Run deterministic probes for one capability or the whole registry. Static checks (path, SKILL.md lint, plugin manifest, invoke content) run without permission; command probes need check.allow plus config and caller permission. Host tasks are returned as pending.",
+        "description": "Run deterministic probes for one capability or the registry. Command probes need check.allow plus permissions; host tasks return pending.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "id": {"type": "string", "description": "Capability id; omit when all=true."},
+                "id": {"type": "string", "description": "Id; omit when all=true."},
                 "all": {"type": "boolean", "default": False},
                 "allow_execute": {"type": "boolean", "default": False},
                 "check_hash": {"type": "boolean", "default": False},
@@ -176,7 +168,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_probe_record",
-        "description": "Record a host-executed probe result for a capability. Use this after running a pending host task; the result becomes behavioral evidence.",
+        "description": "Record a host-executed probe result; becomes behavioral evidence.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -191,7 +183,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_probe_report",
-        "description": "Show probe history and aggregated probe status, optionally for one capability.",
+        "description": "Show probe history and aggregated status.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -202,7 +194,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_card_draft",
-        "description": "Generate a deterministic Capability Card draft from a registry id or a local path. The draft is returned for review; it is not written to the overlay.",
+        "description": "Generate a Capability Card draft; not written to the overlay.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -215,7 +207,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_discover",
-        "description": "Search the public skills.sh catalog read-only and return remote candidates. It does NOT download or install; use the CLI fetch/vendor/install --approve flow after the user approves. Requires allow_network=true and explicit user consent.",
+        "description": "Search the public skills.sh catalog read-only. Does not install. Requires allow_network=true and user consent.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -230,7 +222,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "capability_install",
-        "description": "Install a LOCAL skill/plugin/project from a directory or ZIP. Returns a preview unless approve=true. To approve, call once with approve=false, show the preview to the user, then call again with approve=true and approve_hash set to the returned source_hash. Remote fetch/install stays CLI-only.",
+        "description": "Install a LOCAL skill/plugin/project from a dir or ZIP. Returns a preview unless approve=true; then call again with approve=true and approve_hash from the preview. Remote fetch/install is CLI-only.",
         "inputSchema": {
             "type": "object",
             "properties": {

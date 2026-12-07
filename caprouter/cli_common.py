@@ -11,8 +11,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .audit import set_audit_workspace
-from .mcp_server import resolve_workspace
 from .paths import config_path, find_workspace, registry_path
 from .util import read_json
 
@@ -52,6 +50,8 @@ def configure_console(stream: Any) -> None:
 
 def workspace_from_args(args: Any) -> Path:
     """Resolve the workspace for a command: ``--workspace``, else walk up, else cwd."""
+    from .audit import set_audit_workspace
+
     if getattr(args, "workspace", None):
         workspace = Path(args.workspace).expanduser().resolve()
     else:
@@ -63,6 +63,9 @@ def workspace_from_args(args: Any) -> Path:
 
 def capability_workspace(args: Any) -> Path:
     """Resolve the workspace for capability-bus commands (env var aware)."""
+    from .audit import set_audit_workspace
+    from .mcp_server import resolve_workspace
+
     workspace = resolve_workspace(getattr(args, "workspace", None))
     set_audit_workspace(workspace)
     return workspace
