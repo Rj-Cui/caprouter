@@ -37,6 +37,13 @@ reports and gaps are CLI-only; never call a `capability_*` tool outside that lis
    `fail`/`unverifiable` means rework, max 2 rounds.
 7. **Record**: `capability_record_outcome` with success and edits.
 
+## Knowledge base
+
+Documents under `<workspace>/knowledge/` (or `knowledge_roots` in the config) are
+indexed as capabilities with `type="knowledge"`, one entry per file, grouped by
+folder into `domain`. Search them with `capability_search(task, types=["knowledge"])`;
+`capability_invoke(id)` returns the document body. No separate tool exists.
+
 ## Install and Card
 
 `install --source <dir|zip> --approve` copies files, never runs them. Cards:
