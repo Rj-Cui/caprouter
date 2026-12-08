@@ -60,6 +60,9 @@ Two-stage routing is a supporting capability; it does not compete with the host'
   inventory** from Claude/Cherry/Cursor/Codex/Gemini/VS Code configs. Env values are redacted; only
   env keys are stored.
 - **Index** — Capability Cards with capabilities, domains, examples and optional probe checks.
+- **Knowledge** — plain-text documents under `<workspace>/knowledge/` (or `knowledge_roots`)
+  become `type: knowledge` entries, so search/get/invoke answer from your own notes without an
+  extra tool.
 - **Route** — lexical recall + rerank with `confidence` / `margin` / `coverage`; returns `abstain`
   instead of guessing.
 - **Verify** — deterministic acceptance checks (char range, item counts, JSON, markdown, claim ledger,
@@ -108,6 +111,26 @@ for the cases where you need to know **what is installed, whether it still works
 - `Router` = routing, not "Orchestrator"; it sends a task to a suitable executor instead of pretending
   to do everything itself.
 - CLI name: `caprouter`; the Chinese name translates to "capability routing".
+
+## What's new in 0.7.3: indexed knowledge, leaner MCP schemas, portable bundle
+
+- **Knowledge-base documents become registry entries.** Markdown and text files under
+  `<workspace>/knowledge/` (or extra `knowledge_roots`) are indexed by `scan` as `type: knowledge`,
+  so the existing `capability_search` / `capability_get` / `capability_invoke` tools find and return
+  them. No new MCP tool, and the registry keeps only a first-line summary plus keywords — file bodies
+  are never copied into it.
+- **MCP tool schemas are about 21% smaller.** The `core` profile went from 6,712 to 5,304 bytes
+  (roughly 400 tokens saved on every request) by removing the `cli_common -> mcp_server` import
+  inversion and tightening descriptions. Tool names, arguments, types, defaults and enums are
+  unchanged.
+- **The release archive ships the DSH bundle.** 0.7.2 moved `package.json`, `cordis.patch.yml` and
+  `locale/` to the repository root, but the packager still used the old allowlist, so an extracted
+  release could not install the DSH plugin. `release.ps1` and `tests/test_release_assets.py` now agree.
+- **0.7.2 security fixes** (from the 0.7.1 audit): pipeline acceptance only accepts run directories
+  under `<workspace>/.caprouter/pipeline-runs`; the guard honours `guard.write_allow`, rejects a
+  `caprouter` executable inside the writable area, and fails closed for execution-capable tools.
+- **Since 0.7.0**: host-aware search, the DeepSeek Harness adapter (one-click bundle), the Windows
+  one-click installer and `release.ps1` — see the 0.7.0 entry below.
 
 ## What's new in 0.7.0: host awareness, DSH adapter, one-click install
 
@@ -552,6 +575,27 @@ Boundaries:
   the `--project-root` results, which suits isolated tests or dedicated workspaces;
 - `bootstrap` never applies drafts automatically and never enables command execution automatically.
 
+### Knowledge-base documents
+
+Documents you already keep next to the workspace can be searched by the same `capability_search`
+call; there is no second index and no extra MCP tool.
+
+```bash
+# 1) Drop plain-text files under <workspace>/knowledge/ (zero config), or add more roots to
+#    <workspace>/.caprouter/config.json:  "knowledge_roots": ["/path/to/docs", "notes"]
+caprouter scan --workspace <ws>
+caprouter capability search --workspace <ws> --need "landing page colours" --type knowledge
+caprouter capability invoke --workspace <ws> --id "kb:design/brand-colours-1a2b3c4d"
+```
+
+Each file becomes `kb:<folder>/<name>-<hash>` with `domain knowledge/<folder>`, keywords from the same
+tokenizer routing uses, and a first-line summary. Matching is lexical, so knowledge entries compete
+with capabilities in the same ranking instead of getting their own tool.
+
+- Indexed formats: `.md .markdown .txt .rst .adoc .org .csv .log .json`;
+- Limits: the first 200 KB of each file, at most 2,000 files per root; sub-folders become the domain;
+- PDF and Word are not indexed — they would add a dependency.
+
 ### Card review and auto-apply
 
 ```bash
@@ -869,9 +913,9 @@ tests/                       unit tests that do not depend on external models
 Load the repository root as the plugin directory (use the current Claude Code `/plugin` help for the
 exact install command).
 
-## Status (0.7.3, 2026-11-26)
+## Status (0.7.3, 2026-12-08)
 
-- **435 unit tests** in `tests/` (`python -m unittest discover -s tests`), zero runtime dependencies.
+- **447 unit tests** in `tests/` (`python -m unittest discover -s tests`), zero runtime dependencies.
   Every test runs against a temporary workspace and an isolated home; none calls a model or the network.
 - Prompt content paths are bound to the capability directory and the workspace; an explicit
   `--allow-external-content` is required for anything else.
@@ -882,6 +926,9 @@ exact install command).
   or all 20 (`--tools full`). The bundled `skills/caprouter/SKILL.md` only calls tools that are in the
   core profile; if you switch a host to `full`, the extra tools become available but nothing in the
   skill depends on them.
+- Knowledge-base documents are indexed as `type: knowledge` entries from
+  `<workspace>/knowledge/` and `knowledge_roots`; the registry stores summaries and keywords,
+  never file bodies.
 
 ### Verification log (0.6.3, 2026-11-23)
 
@@ -1053,7 +1100,7 @@ python bin/caprouter.py doctor --workspace ./workspace
 python bin/caprouter.py eval --workspace ./workspace
 ```
 
-The suite in `tests/` (435 cases) is stdlib-only, needs no model or network, and is reproducible from any path:
+The suite in `tests/` (447 cases) is stdlib-only, needs no model or network, and is reproducible from any path:
 every test creates its own temporary workspace and redirects `HOME`/`USERPROFILE`/`APPDATA`, so it
 never touches the real profile. It covers pipeline acceptance/trust boundaries, project-nested skill
 indexing, UTF-8 BOM tolerance, the guard write roots and executable trust, host link/unlink safety,

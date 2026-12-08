@@ -2,11 +2,29 @@
 
 ## Unreleased
 
+### Added
+
+- **Knowledge-base indexing.** Plain-text documents under `<workspace>/knowledge/` or any
+  configured `knowledge_roots` become `type: knowledge` registry entries, so the existing
+  `capability_search`, `capability_get` and `capability_invoke` tools find and return them.
+  The registry stores a first-line summary and keywords only; file bodies never enter it.
+  Formats: `.md .markdown .txt .rst .adoc .org .csv .log .json`; first 200 KB per file, 2,000
+  files per root; matching is lexical, not semantic.
+
 ### Changed
 
-- Package, plugin and DSH locale descriptions now describe what CapRouter actually covers -
-  MCP servers and CLI agents as well as skills and plugins - and use the "local capability
-  ledger" wording the README and the release notes already use.
+- **MCP tool schemas are about 21% smaller** (`core` profile 6,712 -> 5,304 bytes) after removing
+  the `cli_common -> mcp_server` import inversion and tightening descriptions. Tool names,
+  arguments, types, defaults and enums are unchanged.
+- Package, plugin and DSH locale descriptions describe CapRouter as a local capability ledger
+  covering MCP servers and CLI agents, not only skills and plugins.
+- README now documents the knowledge base, replaces the stale "What's new in 0.7.0" heading
+  with 0.7.3, and states the current test count (447).
+
+### Removed
+
+- The tracked `workspace/.caprouter/pipelines/fiction-deslop.json` sample; `workspace/` is now
+  ignored as runtime data.
 
 ## 0.7.3 — 2026-11-26
 
