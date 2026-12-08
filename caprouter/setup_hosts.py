@@ -159,7 +159,11 @@ def dsh_manifest(include_icon: bool) -> dict[str, Any]:
         "version": __version__,
         "private": True,
         "type": "module",
-        "description": "Connects the local CapRouter capability bus to DSH as an MCP server.",
+        "description": (
+            "DeepSeek Harness bundle for CapRouter: exposes the local capability ledger "
+            "over MCP so an agent can search, inspect, probe, install and verify local "
+            "skills, plugins, MCP servers and scripts."
+        ),
         "exports": exports,
         "files": files,
         "dsh": {"bundle": {"patch": "./cordis.patch.yml"}},
@@ -291,9 +295,9 @@ def write_dsh_bundle(
                 "meta": {
                     "title": "CapRouter capability bus",
                     "description": (
-                        "Connects the local CapRouter MCP server, adding capability_* tools that "
-                        "search, inspect, probe, install and verify local skills, plugins and scripts "
-                        "in the configured CapRouter workspace."
+                        "Connects CapRouter's local capability ledger to DeepSeek Harness over "
+                        "MCP: capability_* tools search, inspect, probe, install and verify local "
+                        "skills, plugins, MCP servers and scripts in the CapRouter workspace."
                     ),
                     "detail": "docs/DETAIL.md",
                 }
@@ -307,8 +311,8 @@ def write_dsh_bundle(
                 "meta": {
                     "title": "CapRouter 能力总线",
                     "description": (
-                        "连接本机 CapRouter MCP 服务，新增 capability_* 工具，用于在指定工作区内"
-                        "搜索、查看、探测、安装与验证本机技能、插件和脚本。"
+                        "将 CapRouter 本地能力台账接入 DeepSeek Harness：capability_* 工具可在 "
+                        "CapRouter 工作区内搜索、查看、探测、安装与验证本机技能、插件、MCP 服务与脚本。"
                     ),
                     "detail": "docs/DETAIL.md",
                 }

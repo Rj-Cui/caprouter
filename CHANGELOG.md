@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Package, plugin and DSH locale descriptions now describe what CapRouter actually covers -
+  MCP servers and CLI agents as well as skills and plugins - and use the "local capability
+  ledger" wording the README and the release notes already use.
+
 ## 0.7.3 — 2026-11-26
 
 ### Fixed
