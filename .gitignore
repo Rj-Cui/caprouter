@@ -8,11 +8,9 @@ build/
 .pytest_cache/
 .mypy_cache/
 
-# Runtime workspace data (machine-specific absolute paths, personal outcomes)
-workspace/.caprouter/*
-!workspace/.caprouter/pipelines/
-workspace/backups/
-workspace/deliverables/
+# Runtime workspace data (machine-specific paths, personal outcomes and
+# user-authored pipeline definitions). Never committed.
+workspace/
 deliverables/
 backups/
 
