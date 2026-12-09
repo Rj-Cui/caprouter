@@ -25,6 +25,13 @@ class ResolveWorkspaceTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="caprouter-resolve-"))
         self.home = self.tmp / "home"
         enter_isolated_env(self, self.home)
+        # resolve_workspace() also looks at the cwd, so the checkout's own
+        # (possibly initialised) workspace/ must not leak into the test.
+        import os
+
+        self._cwd = Path.cwd()
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, self._cwd)
 
     def test_explicit_argument_wins(self) -> None:
         explicit = make_workspace(self.tmp)
@@ -38,15 +45,25 @@ class ResolveWorkspaceTests(unittest.TestCase):
         os.environ["CAPROUTER_WORKSPACE"] = str(env_workspace)
         self.assertEqual(resolve_workspace(None), env_workspace.resolve())
 
+    def _skip_if_plugin_workspace_initialized(self) -> None:
+        plugin_ws = Path(__file__).resolve().parent.parent / "workspace"
+        if (plugin_ws / ".caprouter" / "config.json").is_file():
+            self.skipTest(
+                "this checkout has an initialised plugin workspace; "
+                "resolve_workspace() prefers it by design"
+            )
+
     def test_default_install_location_is_used_when_initialized(self) -> None:
         # A host plugin starts the server without --workspace; the one-click
         # installer layout must be picked up so a fresh install works.
+        self._skip_if_plugin_workspace_initialized()
         default = self.home / "CapRouter" / "workspace"
         (default / ".caprouter").mkdir(parents=True)
         (default / ".caprouter" / "config.json").write_text("{}", encoding="utf-8")
         self.assertEqual(resolve_workspace(None), default.resolve())
 
     def test_falls_back_to_cwd_without_any_workspace(self) -> None:
+        self._skip_if_plugin_workspace_initialized()
         self.assertEqual(resolve_workspace(None), Path.cwd().resolve())
 
 

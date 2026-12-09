@@ -37,6 +37,15 @@ reports and gaps are CLI-only; never call a `capability_*` tool outside that lis
    `fail`/`unverifiable` means rework, max 2 rounds.
 7. **Record**: `capability_record_outcome` with success and edits.
 
+## Composite tasks
+
+A multi-part task needs more than one capability. Split it into 2-5 subtasks
+(write / research / fact-check / design / publish ...) and call
+`capability_search(needs=[...])` once: it returns one plan per subtask, each with
+its own decision and candidates. Use every selected capability for its own
+subtask, and `capability_verify` the combined deliverable. Do not stop after the
+first capability in a composite task.
+
 ## Knowledge base
 
 Documents under `<workspace>/knowledge/` (or `knowledge_roots` in the config) are

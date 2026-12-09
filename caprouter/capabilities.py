@@ -1143,3 +1143,90 @@ def list_gaps(workspace: Path | str, limit: int = 50) -> dict[str, Any]:
         "count": len(rows),
         "gaps": rows[-max(1, int(limit)):],
     }
+
+
+PLAN_SCHEMA = "caprouter.capability-plan.v1"
+
+
+def plan_capabilities(
+    workspace: Path | str,
+    needs: Iterable[str],
+    *,
+    top: int = 3,
+    types: Iterable[str] | None = None,
+    capabilities: Iterable[str] | None = None,
+    domains: Iterable[str] | None = None,
+    min_confidence: float | None = None,
+    min_margin: float | None = None,
+    min_coverage: float | None = None,
+    include_unavailable: bool = False,
+    record_gap: bool = False,
+) -> dict[str, Any]:
+    """Route several subtasks at once, keeping one decision per subtask.
+
+    A composite task ("write a WWII sci-fi story, fact-check its history, then
+    design the landing page") needs several capabilities. A single
+    ``search_capabilities`` call can only return one decision, which is why
+    callers stopped at the first hit. This returns one plan per subtask plus a
+    flat ``selected_ids`` list the caller can act on without re-deriving it.
+    """
+    cleaned: list[str] = []
+    for item in needs:
+        text = str(item or "").strip()
+        if text and text not in cleaned:
+            cleaned.append(text)
+
+    limit = max(1, int(top))
+    plans: list[dict[str, Any]] = []
+    for need in cleaned:
+        result = search_capabilities(
+            workspace,
+            need,
+            top=limit,
+            types=types,
+            capabilities=capabilities,
+            domains=domains,
+            min_confidence=min_confidence,
+            min_margin=min_margin,
+            min_coverage=min_coverage,
+            include_unavailable=include_unavailable,
+            record_gap=record_gap,
+        )
+        plans.append(
+            {
+                "need": need,
+                "decision": result.get("decision"),
+                "confidence": result.get("confidence"),
+                "margin": result.get("margin"),
+                "selected": result.get("selected"),
+                "candidates": (result.get("candidates") or [])[:limit],
+            }
+        )
+
+    recommended: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for plan in plans:
+        chosen = plan.get("selected") or {}
+        candidate = chosen.get("id") or (plan.get("candidates") or [{}])[0].get("id")
+        if not candidate or candidate in seen:
+            continue
+        seen.add(str(candidate))
+        recommended.append(
+            {
+                "need": plan["need"],
+                "id": candidate,
+                "decision": plan.get("decision"),
+                "confidence": plan.get("confidence"),
+            }
+        )
+
+    return {
+        "schema": PLAN_SCHEMA,
+        "needs": cleaned,
+        "plans": plans,
+        "recommended": recommended,
+        "selected_ids": [str(item["id"]) for item in recommended],
+        "review": [plan["need"] for plan in plans if plan.get("decision") != "select"],
+        "count": len(plans),
+        "checked_at": now_iso(),
+    }

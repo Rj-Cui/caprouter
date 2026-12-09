@@ -16,6 +16,7 @@ from typing import Any
 from . import __version__
 from .audit import set_audit_workspace
 from .capabilities import (
+    plan_capabilities,
     get_capability,
     invoke_capability,
     list_gaps,
@@ -53,7 +54,12 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task": {"type": "string", "description": "Task or need."},
+                "task": {"type": "string", "description": "Task; optional when needs is given."},
+                "needs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Subtasks of a composite task; returns one plan per subtask.",
+                },
                 "top": {"type": "integer", "minimum": 1, "maximum": 20, "default": 5},
                 "types": {"type": "array", "items": {"type": "string"}, "description": "Type filter."},
                 "capabilities": {"type": "array", "items": {"type": "string"}, "description": "Required tags."},
@@ -65,7 +71,7 @@ TOOLS: list[dict[str, Any]] = [
                 "record_gap": {"type": "boolean", "default": False},
                 "prefer_host": {"type": "boolean", "default": True, "description": "Rank host-loadable matches first."},
             },
-            "required": ["task"]
+            "required": []
         }
     },
     {
@@ -411,8 +417,25 @@ def _dispatch(
 ) -> dict[str, Any]:
     if name == "capability_search":
         task = str(args.get("task") or "").strip()
-        if not task:
-            raise ValueError("task is required")
+        needs = [str(item).strip() for item in (_as_list(args.get("needs")) or []) if str(item).strip()]
+        if not task and not needs:
+            raise ValueError("task or needs is required")
+        if needs:
+            if task and task not in needs:
+                needs.insert(0, task)
+            return plan_capabilities(
+                workspace,
+                needs,
+                top=int(args.get("top") or 3),
+                types=_as_list(args.get("types")),
+                capabilities=_as_list(args.get("capabilities")),
+                domains=_as_list(args.get("domains")),
+                min_confidence=args.get("min_confidence"),
+                min_margin=args.get("min_margin"),
+                min_coverage=args.get("min_coverage"),
+                include_unavailable=bool(args.get("include_unavailable")),
+                record_gap=bool(args.get("record_gap")),
+            )
         result = search_capabilities(
             workspace,
             task,

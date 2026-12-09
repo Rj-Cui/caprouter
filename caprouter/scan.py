@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .knowledge import scan_knowledge_root
+from .localfiles import describe_directory, keyword_seed
 from .mcp_inventory import scan_mcp_servers
 from .paths import CONFIG_DIR, builtin_skill_root, default_plugin_roots, default_skill_roots, installed_root
 from .util import hash_tree, now_iso, parse_frontmatter, read_json, sha256_text, split_keywords, write_json_atomic
@@ -546,6 +547,11 @@ def _skill_entry(skill_file: Path, root: Path) -> dict[str, Any] | None:
         return None
     description = str(meta.get("description") or "").strip()
     keywords = split_keywords(meta.get("keywords"))
+    if not keywords:
+        # Many skills ship a rich description but no keyword field. Without a
+        # seed the entry can only match on its name, which loses to entries
+        # with hand-written Chinese keywords.
+        keywords = keyword_seed(description, _body)
     domain = infer_domain(skill_file, root, name, description, keywords)
     declared = split_keywords(meta.get("capabilities"))
     if declared:
@@ -744,6 +750,30 @@ def _project_mtime(directory: Path, markers: Iterable[str] = ()) -> str:
     return datetime.fromtimestamp(max(stamps)).astimezone().isoformat(timespec="seconds")
 
 
+def _enrich_scanned_entry(entry: dict[str, Any]) -> None:
+    """Replace the placeholder text of a metadata-only entry with real content.
+
+    ``project_entry`` deliberately avoids reading the tree, but a directory the
+    scanner classified as a skill or plugin almost always ships a ``SKILL.md``
+    or a manifest. Without reading it the entry keeps the description
+    ``"Local project"`` and no semantic query can ever recall it.
+    """
+    path_text = str(entry.get("path") or "")
+    entry_type = str(entry.get("type") or "")
+    description, keywords, body = describe_directory(path_text, entry_type)
+    if not description:
+        return
+    entry["description"] = description
+    merged = list(entry.get("keywords") or [])
+    for word in keywords or keyword_seed(description, body):
+        if word and word not in merged:
+            merged.append(word)
+    entry["keywords"] = merged
+    tags = infer_capabilities(description, body[:1500])
+    if tags:
+        entry["capabilities"] = list(dict.fromkeys([*(entry.get("capabilities") or []), *tags]))
+
+
 def project_entry(project: dict[str, Any], root: str | None = None) -> dict[str, Any]:
     """Convert one scan record into a lightweight registry entry.
 
@@ -777,6 +807,7 @@ def project_entry(project: dict[str, Any], root: str | None = None) -> dict[str,
         "drive": str(project.get("drive") or ""),
         "has_readme": bool(project.get("has_readme")),
     }
+    _enrich_scanned_entry(entry)
     return entry
 
 
