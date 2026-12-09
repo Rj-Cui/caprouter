@@ -423,7 +423,7 @@ def _dispatch(
         if needs:
             if task and task not in needs:
                 needs.insert(0, task)
-            return plan_capabilities(
+            plan = plan_capabilities(
                 workspace,
                 needs,
                 top=int(args.get("top") or 3),
@@ -436,6 +436,39 @@ def _dispatch(
                 include_unavailable=bool(args.get("include_unavailable")),
                 record_gap=bool(args.get("record_gap")),
             )
+            # Each subtask needs the same host verdict a single search gets,
+            # otherwise a multi-task caller cannot tell whether the chosen
+            # capability is loadable in the current host.
+            annotate = prefer_host_loadable if bool(args.get("prefer_host", True)) else annotate_search_result
+            for item in plan.get("plans") or []:
+                annotated = annotate(
+                    {"selected": item.get("selected"), "candidates": item.get("candidates") or []},
+                    host=host,
+                    workspace=workspace,
+                )
+                item["selected"] = annotated.get("selected")
+                item["candidates"] = annotated.get("candidates") or []
+                for key in ("host_warning", "selected_original"):
+                    if key in annotated:
+                        item[key] = annotated[key]
+            plan["current_host"] = host
+            recommended = []
+            seen: set[str] = set()
+            for item in plan.get("plans") or []:
+                if item.get("decision") != "select":
+                    continue
+                chosen = item.get("selected") or {}
+                capability_id = chosen.get("id")
+                if not capability_id or capability_id in seen:
+                    continue
+                seen.add(capability_id)
+                recommended.append(
+                    {"need": item.get("need"), "id": capability_id,
+                     "decision": item.get("decision"), "confidence": item.get("confidence")}
+                )
+            plan["recommended"] = recommended
+            plan["selected_ids"] = [item["id"] for item in recommended]
+            return plan
         result = search_capabilities(
             workspace,
             task,

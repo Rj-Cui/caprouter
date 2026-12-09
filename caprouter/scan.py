@@ -1290,10 +1290,73 @@ def summary_size(summary: dict[str, Any]) -> int:
     return len(json.dumps(summary, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
+def _rank_duplicate(entry: dict[str, Any]) -> tuple[int, int, int, str]:
+    """Pick the copy that CapRouter should manage.
+
+    Order: verified first, then a copy under ``installed/`` (that is the path
+    uninstall/rollback operate on), then the shallowest path, then the id.
+    """
+    path = str(entry.get("path") or "").replace("\\", "/")
+    lowered = path.lower()
+    depth = len([part for part in path.split("/") if part])
+    managed = 0 if "/.caprouter/installed/" in lowered or "/installed/skills/" in lowered else 1
+    return (
+        0 if entry.get("status") == "verified" else 1,
+        managed,
+        depth,
+        str(entry.get("id") or ""),
+    )
+
+
+def _description_key(value: Any) -> str:
+    """Stable key for "same capability, different copy".
+
+    Copies drift at the tail (one adds a Chinese summary, another adds usage
+    notes) while sharing the opening sentence, so the key is a normalised
+    prefix rather than the whole text.
+    """
+    text = " ".join(str(value or "").split()).lower()
+    return text[:120] if len(text) >= 30 else ""
+
+
+def _dedupe_by_description(
+    entries: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Collapse copies of one capability that only differ in location.
+
+    Skill libraries keep the same skill in several roots (``.claude/skills`` vs
+    ``.agents/skills``, a canonical library vs a test copy). They carry an
+    identical description but different hashes, so only the description can
+    identify them. Routing over copies produces ties and abstains.
+    """
+    keep: list[dict[str, Any]] = []
+    first_index: dict[str, int] = {}
+    dropped: list[dict[str, Any]] = []
+    for entry in entries:
+        description = _description_key(entry.get("description"))
+        if not description:
+            keep.append(entry)
+            continue
+        index = first_index.get(description)
+        if index is None:
+            first_index[description] = len(keep)
+            keep.append(entry)
+            continue
+        keeper = keep[index]
+        if _rank_duplicate(entry) < _rank_duplicate(keeper):
+            keep[index] = entry
+            dropped.append({"id": keeper.get("id"), "kept": entry.get("id"),
+                            "dropped": keeper.get("path"), "reason": "duplicate_description"})
+        else:
+            dropped.append({"id": entry.get("id"), "kept": keeper.get("id"),
+                            "dropped": entry.get("path"), "reason": "duplicate_description"})
+    return keep, dropped
+
+
 def _merge(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    entries, duplicates = _dedupe_by_description(entries)
     merged: dict[str, dict[str, Any]] = {}
     paths: dict[str, str] = {}
-    duplicates: list[dict[str, Any]] = []
     for entry in entries:
         key = entry["id"]
         path_key = _norm_path(entry.get("path") or "") if entry.get("path") else ""
