@@ -124,5 +124,61 @@ class ScanAgentsConfigTests(unittest.TestCase):
         self.assertEqual(scan_agents(["definitely-not-installed"]), [])
 
 
+class DuplicateCopyTests(unittest.TestCase):
+    """Copies of one capability must collapse to a single registry entry."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="caprouter-dup-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        description = "Audit an existing report for citation problems and produce a per-claim evidence pack."
+        self.skills = self.tmp / "skills"
+        _write(self.skills / "alpha" / "SKILL.md", f"---\nname: alpha\ndescription: {description}\n---\n")
+        _write(self.skills / "beta" / "SKILL.md", f"---\nname: beta\ndescription: {description}\n---\n")
+
+    def test_copies_collapse_to_one_entry(self) -> None:
+        registry = build_registry(self.tmp, skill_roots=[self.skills], plugin_roots=[],
+                                  include_agents=False, include_mcp=False)
+        names = {e["name"] for e in registry["entries"] if e["type"] == "skill"}
+        self.assertTrue({"alpha", "beta"} & names)
+        self.assertEqual(len({"alpha", "beta"} & names), 1)
+        reasons = {d.get("reason") for d in registry.get("duplicates") or []}
+        self.assertIn("duplicate_description", reasons)
+
+    def test_installed_copy_wins_over_source(self) -> None:
+        installed = self.tmp / ".caprouter" / "installed" / "skills" / "gamma"
+        _write(installed / "SKILL.md",
+               "---\nname: gamma\ndescription: A managed skill copy used for uninstall checks.\n---\n")
+        source = self.tmp / "extra" / "gamma"
+        _write(source / "SKILL.md",
+               "---\nname: gamma\ndescription: A managed skill copy used for uninstall checks.\n---\n")
+        registry = build_registry(self.tmp, skill_roots=[source.parent, installed.parent],
+                                  plugin_roots=[], include_agents=False, include_mcp=False)
+        entry = next(e for e in registry["entries"] if e["name"] == "gamma")
+        self.assertIn("installed", entry["path"].replace("\\", "/").lower())
+
+
+class PlanHostAnnotationTests(unittest.TestCase):
+    """P1-1: multi-task plans must carry the same host verdict as one search."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="caprouter-host-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        _make_workspace(self.tmp, {"scifi": "Sci-fi novel writing: worldbuilding, scenes and characters."})
+        self._mode = caps.AUGMENT_MODE
+        self.addCleanup(setattr, caps, "AUGMENT_MODE", self._mode)
+
+    def test_needs_result_is_host_annotated(self) -> None:
+        from caprouter.mcp_server import _dispatch
+
+        result = _dispatch(self.tmp, "capability_search",
+                           {"needs": ["sci-fi novel"], "top": 1}, host="cherry")
+        self.assertEqual(result.get("current_host"), "cherry")
+        for plan in result.get("plans") or []:
+            selected = plan.get("selected")
+            if selected:
+                self.assertIsInstance(selected.get("host"), dict)
+                self.assertEqual(selected["host"].get("current_host"), "cherry")
+
+
 if __name__ == "__main__":
     unittest.main()
