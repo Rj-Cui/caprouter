@@ -312,6 +312,12 @@ def _candidate_summary(card: dict[str, Any], score: float, reasons: list[str],
     }
 
 
+#: Cross-language query augmentation: "off" | "single" | "two-stage".
+#: Kept as a module switch so the benchmark can measure each mode.
+AUGMENT_MODE = "single"
+AUGMENT_DISCOUNT = 0.6
+
+
 def search_capabilities(
     workspace: Path | str,
     need: str,
@@ -367,9 +373,13 @@ def search_capabilities(
     )
 
     pool_size = max(20, int(top) * 4)
-    pool = route(
-        entries,
-        need,
+    # Cross-language recall: a Chinese need must reach English descriptions and
+    # the reverse. Term normalisation is deterministic and costs no tokens.
+    from .bilingual import augment_query
+
+    mode = AUGMENT_MODE
+    query_text = augment_query(need) if mode != "off" else need
+    route_kwargs = dict(
         top_k=pool_size,
         types=types,
         capabilities=capabilities,
@@ -378,8 +388,23 @@ def search_capabilities(
         exclude_path_contains=policy.get("exclude_path_contains") or (),
         exclude_id_prefixes=policy.get("exclude_id_prefixes") or (),
     )
+    if mode == "single":
+        pool = route(entries, query_text, **route_kwargs)
+    else:
+        # Rank on the user's own words first; cross-language terms only
+        # widen the candidate pool so they never outrank a direct match.
+        pool = route(entries, need, **route_kwargs)
+        if mode == "two-stage" and query_text != need:
+            wide = route(entries, query_text, **route_kwargs)
+            seen_ids = {str(item.get("id")) for item in (pool.get("results") or [])}
+            merged = list(pool.get("results") or [])
+            for item in wide.get("results") or []:
+                if str(item.get("id")) in seen_ids:
+                    continue
+                merged.append({**item, "score": float(item.get("score") or 0.0) * float(AUGMENT_DISCOUNT)})
+            pool = {**pool, "results": merged}
     entry_by_id = {str(entry.get("id")): entry for entry in entries}
-    query_tokens = set(expand_query(need))
+    query_tokens = set(expand_query(query_text))
     query_intents = _query_intents(need)
     creation_intent = _creation_intent(need)
     probe_rows = load_probe_rows(workspace)

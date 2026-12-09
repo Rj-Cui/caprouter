@@ -19,6 +19,7 @@ from .util import parse_frontmatter, split_keywords
 
 #: Cheap HTML tag stripper: READMEs commonly lead with centred logo markup.
 _TAG_RE = re.compile(r"<[^>]+>")
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 #: Files that carry a human description, in priority order.
 DESCRIPTION_FILES = ("SKILL.md", "plugin.json", "README.md", "readme.md", "AGENTS.md")
@@ -114,11 +115,28 @@ def describe_directory(path: Path | str, entry_type: str = "") -> tuple[str, lis
     return description, keywords, body
 
 
-def keyword_seed(description: str, body: str, limit: int = 12) -> list[str]:
-    """Cheap keyword seed for entries that ship no keyword field."""
+def keyword_seed(description: str, body: str, limit: int = 12, cjk_only: bool = True) -> list[str]:
+    """Cheap keyword seed for entries that ship no keyword field.
+
+    The entry **description is already tokenised at query time**, so storing raw
+    English words from it as keywords only creates false overlaps (``armed
+    forces`` colliding with ``Forces the simplest ...``). Keep the seed to CJK
+    tokens, which carry the domain vocabulary; English coverage comes from the
+    curated glossary terms added separately.
+    """
     from collections import Counter
 
     from .route import tokenize
 
     counts = Counter(tokenize(" ".join(part for part in (description, body[:4000]) if part)))
-    return [token for token, _count in counts.most_common(limit)]
+    # The description is the author's own summary, so its terms matter far more
+    # than body bigrams. Without this weighting a term that appears once in the
+    # summary ("冷战") loses to sliding-window noise from the body ("考层").
+    head = Counter(tokenize(description))
+    scored = []
+    for token, count in counts.items():
+        if cjk_only and not _CJK_RE.search(token):
+            continue
+        scored.append((count + head.get(token, 0) * 3, token))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [token for _score, token in scored[:limit]]

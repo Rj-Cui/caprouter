@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .knowledge import scan_knowledge_root
+from .bilingual import index_terms
 from .localfiles import describe_directory, keyword_seed
 from .mcp_inventory import scan_mcp_servers
 from .paths import CONFIG_DIR, builtin_skill_root, default_plugin_roots, default_skill_roots, installed_root
@@ -222,6 +223,16 @@ DEFAULT_SCAN_SECONDS = 30.0
 DEFAULT_SCAN_PROJECTS = 500
 SCAN_SUMMARY_BYTES = 4096
 PROJECTS_SCAN_SCHEMA = "caprouter.projects-scan.v1"
+
+
+#: Backup/audit artifacts that only pollute routing results. These are
+#: never deleted from disk; they are simply not indexed.
+EXCLUDE_SKILL_PATTERNS = (
+    re.compile(r"\.backup-\d{6,}"),
+    re.compile(r"^apply-(test|final|script-test)$"),
+    re.compile(r"^patch-src\d*$"),
+    re.compile(r"^final-check\d*$"),
+)
 
 
 def _norm_path(path: Path | str) -> str:
@@ -545,6 +556,8 @@ def _skill_entry(skill_file: Path, root: Path) -> dict[str, Any] | None:
     name = str(meta.get("name") or skill_file.parent.name).strip()
     if not name:
         return None
+    if any(pattern.search(name) for pattern in EXCLUDE_SKILL_PATTERNS):
+        return None
     description = str(meta.get("description") or "").strip()
     keywords = split_keywords(meta.get("keywords"))
     if not keywords:
@@ -552,6 +565,9 @@ def _skill_entry(skill_file: Path, root: Path) -> dict[str, Any] | None:
         # seed the entry can only match on its name, which loses to entries
         # with hand-written Chinese keywords.
         keywords = keyword_seed(description, _body)
+    for term in index_terms(description, name):
+        if term not in keywords:
+            keywords.append(term)
     domain = infer_domain(skill_file, root, name, description, keywords)
     declared = split_keywords(meta.get("capabilities"))
     if declared:
@@ -769,6 +785,9 @@ def _enrich_scanned_entry(entry: dict[str, Any]) -> None:
         if word and word not in merged:
             merged.append(word)
     entry["keywords"] = merged
+    for term in index_terms(description, str(entry.get("name") or "")):
+        if term not in merged:
+            merged.append(term)
     tags = infer_capabilities(description, body[:1500])
     if tags:
         entry["capabilities"] = list(dict.fromkeys([*(entry.get("capabilities") or []), *tags]))
@@ -1395,6 +1414,13 @@ def build_registry(
             existing_ids.add(nested["id"])
             existing_paths.add(key)
 
+    # Artifacts are filtered once, here, because they can arrive through the
+    # skill scan, the project scan or a saved drive scan.
+    entries = [
+        entry
+        for entry in entries
+        if not any(pattern.search(str(entry.get("name") or "")) for pattern in EXCLUDE_SKILL_PATTERNS)
+    ]
     merged, duplicates = _merge(entries)
     stats: dict[str, int] = {}
     for entry in merged:
