@@ -26,3 +26,29 @@ The entry contract lives in `../SKILL.md`. This file is loaded only when routing
 - One node, one output contract.
 - Split retrieve and generate; do not ask one node to return URLs and a full report.
 - Prefer a specialized skill when the domain is clear; otherwise let the CLI agent execute with its base capabilities.
+
+## Composite tasks (moved out of SKILL.md)
+
+A multi-part task needs more than one capability. Split it into 2-5 subtasks
+(write / research / fact-check / design / publish ...) and call
+`capability_search(needs=[...])` once: it returns one plan per subtask, each with
+its own decision, candidates and host verdict. Use every selected capability for
+its own subtask, then `capability_verify` the combined deliverable. Do not stop
+after the first capability.
+
+An abstaining subtask is never recommended: it appears only under `review`, so
+read `capability_list_gaps` instead of forcing a pick.
+
+## Knowledge base (moved out of SKILL.md)
+
+Documents under `<workspace>/knowledge/` (or `knowledge_roots` in the config) are
+indexed as capabilities with `type="knowledge"`, one entry per file, grouped by
+folder into `domain`. Search them with `capability_search(task,
+types=["knowledge"])`; `capability_invoke(id)` returns the document body. There
+is no separate tool. Only text formats are indexed (`.md .txt .rst .adoc .org
+.csv .log .json`), up to 200 KB per file and 2000 files per root.
+
+## Install and card (moved out of SKILL.md)
+
+`install --source <dir|zip> --approve` copies files, never runs them. Cards:
+`capability draft --id <id>`, then `--apply` after human review.

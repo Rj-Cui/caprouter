@@ -85,6 +85,7 @@ from .scan import (
     default_scan_roots,
     lint_skill,
     load_projects_scan,
+    resolve_agent,
     scan_project_roots,
     summarize_scan,
     summary_size,
@@ -99,7 +100,7 @@ from .synthesize import (
     propose_synthesis,
     refine_candidate,
 )
-from .util import hash_tree, now_iso, read_json, write_json_atomic
+from .util import hash_tree, now_iso, read_json, sha256_text, write_json_atomic
 from .workspace import DEFAULT_SCAN_CONFIG, create_workspace, refresh_registry
 
 # Single implementation lives in cli_common; these aliases keep the call sites
@@ -682,12 +683,22 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 missing.append(str(entry.get("id")))
                 continue
             if entry.get("type") in {"skill", "plugin"} and entry.get("status") == "verified":
-                current = hash_tree(path)
+                # Skills are fingerprinted by SKILL.md (see scan._skill_entry);
+                # hashing the whole tree made a scan ~3x slower.
+                if entry.get("type") == "skill":
+                    try:
+                        current = sha256_text(
+                            (path / "SKILL.md").read_text(encoding="utf-8-sig", errors="replace")
+                        )
+                    except OSError:
+                        current = hash_tree(path)
+                else:
+                    current = hash_tree(path)
                 if current != entry.get("hash"):
                     stale.append(str(entry.get("id")))
 
     enabled = config.get("enabled_agents") or []
-    unavailable = [name for name in enabled if not shutil.which(str(name))]
+    unavailable = [name for name in enabled if not resolve_agent(str(name))]
 
     if missing:
         problems.append(f"missing paths: {', '.join(missing[:10])}")

@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .bilingual import augment_query
 from .route import route
 from .util import now_iso, read_json
 
@@ -27,13 +28,46 @@ def _entry_chars(entry: dict[str, Any]) -> int:
     return sum(len(part) for part in parts)
 
 
+AUGMENT_DISCOUNT = 0.6
+
+
+def _route_for_mode(
+    entries: list[dict[str, Any]],
+    need: str,
+    mode: str,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Route one need the way ``search_capabilities`` would for this mode."""
+    if mode == "off":
+        return route(entries, need, **kwargs)
+    augmented = augment_query(need)
+    if mode == "single":
+        return route(entries, augmented, **kwargs)
+    base = route(entries, need, **kwargs)
+    wide = route(entries, augmented, **kwargs)
+    seen = {str(item.get("id")) for item in (base.get("results") or [])}
+    merged = list(base.get("results") or [])
+    for item in wide.get("results") or []:
+        if str(item.get("id")) in seen:
+            continue
+        merged.append({**item, "score": float(item.get("score") or 0.0) * AUGMENT_DISCOUNT})
+    return {**base, "results": merged}
+
+
 def evaluate(
     entries: list[dict[str, Any]],
     cases: list[dict[str, Any]],
     routing_policy: dict[str, Any] | None = None,
     top_k: int = 3,
+    mode: str | None = None,
 ) -> dict[str, Any]:
     policy = routing_policy if isinstance(routing_policy, dict) else {}
+    if mode is None:
+        from .capabilities import AUGMENT_MODE
+
+        mode = AUGMENT_MODE
+    if mode not in {"off", "single", "two-stage"}:
+        raise ValueError(f"unknown augmentation mode: {mode}")
     details: list[dict[str, Any]] = []
     topk_chars_total = 0
     latencies_ms: list[float] = []
@@ -45,9 +79,10 @@ def evaluate(
         domains = case.get("domains")
         if domains is None and case.get("domain"):
             domains = [case["domain"]]
-        result = route(
+        result = _route_for_mode(
             entries,
             str(case.get("need") or ""),
+            mode,
             top_k=top_k,
             types=case.get("types"),
             capabilities=capabilities,
@@ -94,6 +129,7 @@ def evaluate(
         "generated_at": now_iso(),
         "cases": total,
         "top_k": top_k,
+        "mode": mode,
         "top1": round(sum(1 for item in details if item["hit1"]) / total, 4) if total else 0.0,
         "topk": round(sum(1 for item in details if item["hit_at_k"]) / total, 4) if total else 0.0,
         "context": {

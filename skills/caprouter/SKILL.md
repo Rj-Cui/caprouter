@@ -9,58 +9,40 @@ Search first, execute second, verify last.
 
 ## Start
 
-Call `capability_search`. If the registry is missing, run
-`python "${CLAUDE_PLUGIN_ROOT}/bin/caprouter.py" init` and retry; when disabled,
-use the normal flow.
+Call `capability_search`. Missing registry: run `bin/caprouter.py init` and retry.
+Disabled: use the normal flow.
 
 ## Core tools (ten)
 
 `capability_search`, `capability_get`, `capability_invoke`, `capability_probe`,
 `capability_probe_record`, `capability_verify`, `capability_record_outcome`,
 `capability_list_gaps`, `capability_install`, `capability_uninstall`.
-Discovery, card drafts, versions, health, duplicates, lock, drift, deps, probe
-reports and gaps are CLI-only; never call a `capability_*` tool outside that list.
+Drafts, versions, health, duplicates, lock, drift, deps and probe reports are
+CLI-only; never call a `capability_*` tool outside that list.
 
 ## Flow
 
-1. **Plan**: subtasks with inputs, outputs, acceptance.
-2. **Select**: `capability_search(task, capabilities?, domains?)` then
-   `capability_get`. On `abstain` never force a choice: read
-   `capability_list_gaps`, then follow `capability-author`.
-3. **Probe**: `capability_probe(id)`; backfill a host run with
+1. **Plan** subtasks with inputs, outputs, acceptance.
+2. **Select**: `capability_search(task)` then `capability_get`. On `abstain`
+   never force a choice: read `capability_list_gaps`, then follow
+   `capability-author`.
+3. **Probe**: `capability_probe(id)`; backfill host runs with
    `capability_probe_record(id, task, status)`. Static is not behavioral proof.
-4. **Remote gap**: only with consent, and it is CLI-only:
-   `caprouter discover --allow-network`, then `fetch`, `vendor`, `install`.
+4. **Remote gap** (consent + CLI only): `discover --allow-network`, `fetch`,
+   `vendor`, `install`.
 5. **Execute**: prompt mode uses the path from `capability_invoke`; command mode
    needs `allow_execute=true` and explicit approval; never guess by name.
-6. **Verify**: `capability_verify(artifact, acceptance)`; only `pass` is done;
-   `fail`/`unverifiable` means rework, max 2 rounds.
-7. **Record**: `capability_record_outcome` with success and edits.
+6. **Verify**: `capability_verify(artifact, acceptance)`; only `pass` is done.
+7. **Record**: `capability_record_outcome`.
 
-## Composite tasks
-
-A multi-part task needs more than one capability. Split it into 2-5 subtasks
-(write / research / fact-check / design / publish ...) and call
-`capability_search(needs=[...])` once: it returns one plan per subtask, each with
-its own decision and candidates. Use every selected capability for its own
-subtask, and `capability_verify` the combined deliverable. Do not stop after the
-first capability in a composite task.
-
-## Knowledge base
-
-Documents under `<workspace>/knowledge/` (or `knowledge_roots` in the config) are
-indexed as capabilities with `type="knowledge"`, one entry per file, grouped by
-folder into `domain`. Search them with `capability_search(task, types=["knowledge"])`;
-`capability_invoke(id)` returns the document body. No separate tool exists.
-
-## Install and Card
-
-`install --source <dir|zip> --approve` copies files, never runs them. Cards:
-`capability draft --id <id>`, then `review`, then `--apply` after human review.
+Multi-part task? Split it into 2-5 subtasks and call
+`capability_search(needs=[...])` once: one plan per subtask, use every selected
+capability. Knowledge documents are searchable with `types=["knowledge"]`.
 
 ## Bans
 
-Do not hand-scan instead of searching, skip verify, run unapproved commands, or
-replace deterministic checks with an LLM review.
+No hand-scanning instead of searching, no skipping verify, no unapproved
+commands, no replacing deterministic checks with an LLM review.
 
-Contract: `references/capability-bus.md`.
+Contract: `references/capability-bus.md`. Details:
+`references/routing.md`.

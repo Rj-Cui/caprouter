@@ -595,7 +595,7 @@ def _skill_entry(skill_file: Path, root: Path) -> dict[str, Any] | None:
         "keywords": keywords,
         "capabilities": capabilities,
         "invocation": f"read {skill_file}",
-        "hash": hash_tree(skill_file.parent),
+        "hash": sha256_text(text),
         "verified_at": now_iso(),
         "status": status,
     }
@@ -728,7 +728,7 @@ def _agent_search_dirs() -> list[Path]:
     return [item for item in dirs if item.is_dir()]
 
 
-def _resolve_agent(name: str) -> str | None:
+def resolve_agent(name: str) -> str | None:
     """PATH first, then the known shim directories."""
     found = shutil.which(name)
     if found:
@@ -747,7 +747,7 @@ def scan_agents(enabled_agents: Iterable[str] | None = None) -> list[dict[str, A
     seen_canonical: set[str] = set()
     names = [str(item) for item in enabled_agents] if enabled_agents else list(KNOWN_CLI_AGENTS)
     for name in names:
-        path = _resolve_agent(name)
+        path = resolve_agent(name)
         if not path:
             continue
         resolved = str(Path(path).resolve()).lower()

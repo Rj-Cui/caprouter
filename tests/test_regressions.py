@@ -1,6 +1,7 @@
 """Regression tests for the patch-review findings (P0-1, P0-2, P1-2)."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -178,6 +179,47 @@ class PlanHostAnnotationTests(unittest.TestCase):
             if selected:
                 self.assertIsInstance(selected.get("host"), dict)
                 self.assertEqual(selected["host"].get("current_host"), "cherry")
+
+
+class EvalModeTests(unittest.TestCase):
+    """P2-1: eval must measure the same augmentation the router uses."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="caprouter-eval-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        _make_workspace(self.tmp, {"scifi": "Sci-fi novel writing: worldbuilding and scenes."})
+        self.entries = json.loads(registry_path(self.tmp).read_text(encoding="utf-8"))["entries"]
+        self.cases = [{"id": "c1", "need": "科幻小说", "expect_any": []}]
+
+    def test_each_mode_is_reported(self) -> None:
+        from caprouter.eval import evaluate
+
+        for mode in ("off", "single", "two-stage"):
+            result = evaluate(self.entries, self.cases, mode=mode)
+            self.assertEqual(result["mode"], mode)
+            self.assertEqual(result["cases"], 1)
+
+    def test_unknown_mode_is_rejected(self) -> None:
+        from caprouter.eval import evaluate
+
+        with self.assertRaises(ValueError):
+            evaluate(self.entries, self.cases, mode="nope")
+
+
+class SkillHashTests(unittest.TestCase):
+    """The scan fingerprint is the SKILL.md content, not the whole tree."""
+
+    def test_hash_matches_skill_md_content(self) -> None:
+        from caprouter.util import sha256_text
+
+        tmp = Path(tempfile.mkdtemp(prefix="caprouter-hash-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        text = "---\nname: hashed\ndescription: A skill used to check the scan fingerprint.\n---\n"
+        _write(tmp / "skills" / "hashed" / "SKILL.md", text)
+        registry = build_registry(tmp, skill_roots=[tmp / "skills"], plugin_roots=[],
+                                  include_agents=False, include_mcp=False)
+        entry = next(e for e in registry["entries"] if e["name"] == "hashed")
+        self.assertEqual(entry["hash"], sha256_text(text))
 
 
 if __name__ == "__main__":

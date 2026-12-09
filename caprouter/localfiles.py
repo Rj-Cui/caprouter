@@ -28,7 +28,7 @@ MANIFEST_FILES = (
     ".claude-plugin/plugin.json",
     "package.json",
 )
-MAX_READ_BYTES = 64_000
+MAX_READ_BYTES = 16_000
 
 
 def _read(path: Path) -> str:
