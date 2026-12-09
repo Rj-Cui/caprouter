@@ -243,7 +243,8 @@ def route(
     keys = [str(entry.get("id")) for entry in candidates]
     index = BM25Index(documents, keys)
     query_tokens = expand_query(need)
-    scores = index.normalized_scores(query_tokens)
+    raw_scores = {key: index.raw_score(query_tokens, position) for position, key in enumerate(keys)}
+    scores = {key: (value / (value + 8.0) if value > 0 else 0.0) for key, value in raw_scores.items()}
 
     lowered_need = normalize_text(need)
     boosted: list[tuple[float, dict[str, Any]]] = []
@@ -289,6 +290,7 @@ def route(
                 "capabilities": entry.get("capabilities") or [],
                 "status": entry.get("status"),
                 "score": round(score, 4),
+                "raw": round(raw_scores.get(str(entry.get("id")), 0.0), 4),
                 "why": list(dict.fromkeys(matched))[:5],
             }
         )

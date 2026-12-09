@@ -404,6 +404,7 @@ def search_capabilities(
                 merged.append({**item, "score": float(item.get("score") or 0.0) * float(AUGMENT_DISCOUNT)})
             pool = {**pool, "results": merged}
     entry_by_id = {str(entry.get("id")): entry for entry in entries}
+    raw_by_id = {str(item.get("id")): float(item.get("raw") or 0.0) for item in (pool.get("results") or [])}
     query_tokens = set(expand_query(query_text))
     query_intents = _query_intents(need)
     creation_intent = _creation_intent(need)
@@ -471,21 +472,28 @@ def search_capabilities(
             score -= 0.03
             reasons.append("no_invoke")
 
-        scored.append((score, card, reasons, why))
+        scored.append((score, card, reasons, why, raw_by_id.get(str(card.get("id")), 0.0)))
 
     scored.sort(key=lambda item: (-item[0], str(item[1].get("id"))))
     selected_items = scored[: max(1, int(top))]
     candidates = [
-        _candidate_summary(card, score, reasons, why)
-        for score, card, reasons, why in selected_items
+        {**_candidate_summary(card, score, reasons, why), "raw": round(raw, 4)}
+        for score, card, reasons, why, raw in selected_items
     ]
     confidence = candidates[0]["score"] if candidates else 0.0
-    if len(candidates) >= 2:
-        margin = round(candidates[0]["score"] - candidates[1]["score"], 4)
+    base_tokens = set(expand_query(need))
+    if len(selected_items) >= 2:
+        # Separation uses the rankings that decided the order. The public
+        # ``score`` is clamped to 1.0 for display, so several strong candidates
+        # report 1.0 and the difference collapses to zero; cross-language query
+        # terms made that common. Measure on the unclamped values instead.
+        rank0 = float(selected_items[0][0])
+        rank1 = float(selected_items[1][0])
+        margin = round((rank0 - rank1) / max(rank0, 1e-9), 4)
     else:
         margin = confidence
     top_why = set(candidates[0].get("why") or []) if candidates else set()
-    coverage = round(len(top_why) / max(1, len(query_tokens)), 3)
+    coverage = round(len(top_why & base_tokens) / max(1, len(base_tokens)), 3)
 
     decision = (
         "select"
@@ -1231,8 +1239,12 @@ def plan_capabilities(
     recommended: list[dict[str, Any]] = []
     seen: set[str] = set()
     for plan in plans:
+        # Abstaining subtasks must never be presented as a choice: the bus
+        # contract says an abstain is not a selection.
+        if plan.get("decision") != "select":
+            continue
         chosen = plan.get("selected") or {}
-        candidate = chosen.get("id") or (plan.get("candidates") or [{}])[0].get("id")
+        candidate = chosen.get("id")
         if not candidate or candidate in seen:
             continue
         seen.add(str(candidate))

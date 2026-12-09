@@ -108,6 +108,7 @@ def refresh_registry(
         scan_budget=scan_config,
         include_mcp=bool(scan_config.get("mcp_hosts", True)),
         knowledge_roots=kb_roots,
+        enabled_agents=config.get("enabled_agents"),
     )
     write_json_atomic(registry_path(workspace), registry)
     return registry

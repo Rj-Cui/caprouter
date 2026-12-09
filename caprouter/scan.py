@@ -711,12 +711,43 @@ def _probe_version(path: str) -> tuple[str | None, bool]:
         return None, False
 
 
-def scan_agents() -> list[dict[str, Any]]:
+def _agent_search_dirs() -> list[Path]:
+    """Directories that hold CLI agent shims but are not always on PATH."""
+    dirs: list[Path] = []
+    configured = os.environ.get("CAPROUTER_AGENT_DIRS") or ""
+    for item in configured.split(os.pathsep):
+        if item.strip():
+            dirs.append(Path(item))
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        dirs.append(Path(appdata) / "CherryStudio" / "Toolchain" / "mise" / "shims")
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        dirs.append(Path(local) / "mise" / "shims")
+    dirs.append(Path.home() / ".local" / "share" / "mise" / "shims")
+    return [item for item in dirs if item.is_dir()]
+
+
+def _resolve_agent(name: str) -> str | None:
+    """PATH first, then the known shim directories."""
+    found = shutil.which(name)
+    if found:
+        return found
+    for directory in _agent_search_dirs():
+        for suffix in ("", ".exe", ".cmd", ".bat", ".ps1"):
+            candidate = directory / f"{name}{suffix}"
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def scan_agents(enabled_agents: Iterable[str] | None = None) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     seen: set[str] = set()
     seen_canonical: set[str] = set()
-    for name in KNOWN_CLI_AGENTS:
-        path = shutil.which(name)
+    names = [str(item) for item in enabled_agents] if enabled_agents else list(KNOWN_CLI_AGENTS)
+    for name in names:
+        path = _resolve_agent(name)
         if not path:
             continue
         resolved = str(Path(path).resolve()).lower()
@@ -1308,6 +1339,7 @@ def build_registry(
     scan_budget: dict[str, Any] | None = None,
     include_mcp: bool = True,
     knowledge_roots: list[Path] | None = None,
+    enabled_agents: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     workspace = Path(workspace)
     if skill_roots is None:
@@ -1331,7 +1363,7 @@ def build_registry(
     for root in knowledge_roots or []:
         entries.extend(scan_knowledge_root(root))
     if include_agents:
-        entries.extend(scan_agents())
+        entries.extend(scan_agents(enabled_agents))
     if include_mcp:
         entries.extend(scan_mcp_servers(workspace))
     entries.extend(scan_projects(workspace))
