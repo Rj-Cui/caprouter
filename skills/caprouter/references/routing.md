@@ -29,15 +29,17 @@ The entry contract lives in `../SKILL.md`. This file is loaded only when routing
 
 ## Composite tasks (moved out of SKILL.md)
 
-A multi-part task needs more than one capability. Split it into 2-5 subtasks
-(write / research / fact-check / design / publish ...) and call
-`capability_search(needs=[...])` once: it returns one plan per subtask, each with
-its own decision, candidates and host verdict. Use every selected capability for
-its own subtask, then `capability_verify` the combined deliverable. Do not stop
-after the first capability.
+A multi-part task needs more than one capability. `capability_search(task)` now
+splits a composite sentence on clause boundaries and action intents, and returns
+`plans` (one per subtask, each with its own decision and candidates),
+`selected_ids` and `recommended`. Use every id in `selected_ids`, not just the
+first. Callers can still split explicitly with `capability_search(needs=[...])`.
+Do not stop after the first capability.
 
 An abstaining subtask is never recommended: it appears only under `review`, so
-read `capability_list_gaps` instead of forcing a pick.
+read `capability_list_gaps` instead of forcing a pick. In a multi-capability
+plan, a subtask that explicitly names a role may select the best same-role
+candidate instead of abstaining on a near-tie.
 
 ## Knowledge base (moved out of SKILL.md)
 

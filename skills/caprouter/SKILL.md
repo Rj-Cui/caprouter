@@ -35,9 +35,10 @@ CLI-only; never call a `capability_*` tool outside that list.
 6. **Verify**: `capability_verify(artifact, acceptance)`; only `pass` is done.
 7. **Record**: `capability_record_outcome`.
 
-Multi-part task? Split it into 2-5 subtasks and call
-`capability_search(needs=[...])` once: one plan per subtask, use every selected
-capability. Knowledge documents are searchable with `types=["knowledge"]`.
+Multi-part task? Call `capability_search(task)` once: a composite task returns
+`plans` (one selected capability per subtask) plus `selected_ids`. Use every id
+in `selected_ids`. For an explicit split pass `needs=[...]`; abstaining subtasks
+appear only under `review` — never force them. Knowledge: `types=["knowledge"]`.
 
 ## Bans
 
