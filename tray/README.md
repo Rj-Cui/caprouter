@@ -55,8 +55,7 @@ CapRouter's hook, CLI and skill all read this file. When it is off:
 With the tray switch on and the Claude Code plugin loaded, the
 `UserPromptSubmit` hook injects a CapRouter instruction for multi-step tasks.
 **This is a reminder, not an enforcement**; the main agent can still decide it
-does not apply. Taking over the input bar requires a Claude Code mod (see
-`docs/mod-ui-plan.md`).
+does not apply.
 
 ## Backup
 

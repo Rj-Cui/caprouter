@@ -1,6 +1,47 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-09
+
+### Routing and multi-capability
+
+- **Composite task planning.** `capability_search(task=...)` now splits a composite sentence
+  on clause boundaries and action intents and returns one plan per capability, plus
+  `recommended`, `selected_ids` and `review`. A caller no longer has to know the subtask split
+  and no longer stops after the first capability. Single-intent tasks keep the old result
+  shape.
+- Multi-task plans prefer a distinct capability per subtask when one exists above the
+  confidence floor; an intent-scoped subtask may select the best same-role candidate instead
+  of abstaining on a near-tie between interchangeable capabilities. Abstaining subtasks still
+  never enter `selected_ids`.
+- Added cross-language aliases for fact-check/verify and de-slop intents (`核对`, `史实`,
+  `去AI味`, ...), so a Chinese need reaches the English or differently-worded description.
+
+### Performance
+
+- Precomputed BM25 index (postings, document frequencies, normalised metadata) cached per
+  registry generation. `route()` on a 200-entry registry: 9.9 ms → 0.067 ms (148×).
+- Registry, Card overlay, outcome, probe and config loads are cached and invalidated by file
+  stamps; identical searches are memoised between file changes
+  (repeated query 10.6 ms → 0.040 ms; first-seen query ~1.6 ms).
+- MCP `capability_search` call: 13.5 ms → 0.37 ms (37×). The MCP tool schema is compacted.
+- The bilingual reverse glossary is matched with one combined regex instead of one regex per
+  glossary entry.
+
+### Fixed
+
+- Default `AUGMENT_MODE` was `single`; on the real registry it ranked generic hub skills above
+  the specialist that matches the need (for example it selected the story hub for a
+  de-AI-tone request) and previously collapsed margins to zero. Default is now `two-stage`,
+  which ranks the user's words first and uses the glossary only to widen recall.
+- Near-duplicate verify candidates no longer force `abstain` for a fact-check subtask inside a
+  multi-capability plan.
+- Replaced the test that locked the broken default (`test_default_mode_is_single`) and added
+  `tests/test_routing_contract.py` for composite plans, distinct selections, intent roles and
+  abstain handling.
+- `SKILL.md` entry stays inside the 2048-byte contract (2027 B) while documenting composite
+  tasks and `selected_ids`.
+
+### Unreleased — earlier work folded into 0.8.0
 
 ### Added
 
