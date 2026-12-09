@@ -23,6 +23,7 @@ and an English need can reach a Chinese entry.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Iterable
 
 #: Chinese term -> canonical English terms. Keep entries short and domain-general;
@@ -181,6 +182,12 @@ for _zh, _ens in GLOSSARY.items():
 
 _EN_WORD = re.compile(r"[a-z][a-z0-9+._-]{1,}")
 
+#: One alternation for the whole reverse glossary. The previous implementation
+#: compiled and ran one regex per glossary entry on every query (~200 regexes).
+_REVERSE_RE = re.compile(
+    r"\b(" + "|".join(re.escape(term) for term in sorted(_REVERSE, key=len, reverse=True)) + r")\b"
+)
+
 
 def _norm(text: str) -> str:
     return str(text or "").lower()
@@ -208,16 +215,15 @@ def chinese_terms(text: str, limit: int = 24) -> list[str]:
     """Chinese terms implied by an English text (reverse direction)."""
     lowered = _norm(text)
     out: list[str] = []
-    for en, zhs in _REVERSE.items():
-        if re.search(rf"\b{re.escape(en)}\b", lowered):
-            for zh in zhs:
-                if zh not in out:
-                    out.append(zh)
+    for match in _REVERSE_RE.finditer(lowered):
+        for zh in _REVERSE.get(match.group(1), ()):
+            if zh not in out:
+                out.append(zh)
     return out[:limit]
 
 
-def augment_query(text: str, limit: int = 24) -> str:
-    """Return the original text plus its canonical cross-language terms."""
+@lru_cache(maxsize=2048)
+def _augment_cached(text: str, limit: int) -> str:
     extra = english_terms(text, limit) + chinese_terms(text, limit)
     if not extra:
         return str(text or "")
@@ -226,6 +232,11 @@ def augment_query(text: str, limit: int = 24) -> str:
         if term not in seen:
             seen.append(term)
     return f"{text} {' '.join(seen)}"
+
+
+def augment_query(text: str, limit: int = 24) -> str:
+    """Return the original text plus its canonical cross-language terms."""
+    return _augment_cached(str(text or ""), int(limit))
 
 
 def index_terms(*texts: str, limit: int = 16) -> list[str]:

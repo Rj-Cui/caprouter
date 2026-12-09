@@ -19,9 +19,9 @@ from typing import Any, Iterable
 
 from .audit import append_audit
 from .claims import verify_claims
-from .probe_log import load_probe_rows
+from .probe_log import load_probe_rows, probes_path
 from .probe_summary import summarize_probe
-from .route import expand_query, route, tokenize
+from .route import RouteIndex, expand_query, normalize_text, route, tokenize
 from .state import is_enabled
 from .util import append_jsonl, now_iso, read_json, read_json_checked, read_jsonl, sha256_text
 
@@ -49,11 +49,14 @@ _NEGATIVE_RE = re.compile(
 )
 _INTENT_HINTS: dict[str, tuple[str, ...]] = {
     "retrieve": ("搜索", "检索", "调研", "查", "找", "收集", "来源", "search", "research", "retrieve", "fetch"),
-    "transform": ("转", "转换", "改写", "润色", "翻译", "总结", "整理", "convert", "transform", "rewrite", "translate", "summarize"),
-    "generate": ("写", "生成", "创作", "报告", "文案", "draft", "write", "generate"),
-    "verify": ("检查", "核查", "验证", "校验", "审查", "review", "verify", "check", "audit"),
+    "transform": ("转", "转换", "改写", "润色", "去ai味", "ai味", "降ai味", "deslop", "翻译", "总结", "整理",
+                  "convert", "transform", "rewrite", "translate", "summarize"),
+    "generate": ("写", "生成", "创作", "起草", "撰写", "续写", "报告", "文案", "draft", "write", "generate"),
+    "verify": ("检查", "核查", "核对", "核实", "验证", "校验", "审查", "事实", "史实", "来源核查",
+               "review", "verify", "check", "audit", "fact", "citation"),
     "analyze": ("分析", "比较", "对比", "评估", "analyze", "compare"),
     "format": ("格式", "排版", "ppt", "docx", "xlsx", "pdf", "表格", "幻灯片", "format"),
+    "design": ("设计", "视觉", "审美", "配色", "design", "visual"),
 }
 _CREATION_HINTS = ("转成", "转换", "导出", "生成文件", "创建", "编辑", "convert", "export", "create", "edit")
 _RANGE_HAN_RE = re.compile(r"(\d+)\s*[-–—~至]\s*(\d+)\s*个?\s*汉字")
@@ -129,15 +132,226 @@ def bus_config(workspace: Path | str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# runtime caches
+#
+# The MCP server is a long-lived process. A search used to re-read the overlay,
+# the outcomes log and probe history, re-merge every registry entry with its
+# Card overlay, and re-normalise every entry's text. All of that is stable
+# between scans, so it is cached and invalidated by file stamps instead.
+
+def _stamp(path: Path) -> tuple[int, int]:
+    try:
+        stat = path.stat()
+    except OSError:
+        return (0, 0)
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+#: File stamps are re-read at most once a second. All local writers in this
+#: module invalidate the cache immediately; a second of staleness only applies
+#: to changes made by another process, and a rescan or re-search sees them.
+_STAMP_CACHE: dict[str, tuple[float, tuple[int, int]]] = {}
+_STAMP_TTL = 1.0
+
+
+def _stamp_cached(path: Path) -> tuple[int, int]:
+    key = str(path)
+    now = time.monotonic()
+    cached = _STAMP_CACHE.get(key)
+    if cached is not None and now - cached[0] < _STAMP_TTL:
+        return cached[1]
+    value = _stamp(path)
+    _STAMP_CACHE[key] = (now, value)
+    return value
+
+
+def invalidate_caches(workspace: Path | str | None = None) -> None:
+    """Drop cached filesystem views after a write.
+
+    Callers that change registry/Card/outcome files in-process should call this
+    so the next search sees the change immediately.
+    """
+    if workspace is None:
+        _STAMP_CACHE.clear()
+        _DOCUMENT_CACHE.clear()
+        _CARD_CACHE.clear()
+        return
+    root = str(Path(workspace))
+    for key in [key for key in _STAMP_CACHE if key.startswith(root)]:
+        _STAMP_CACHE.pop(key, None)
+    _DOCUMENT_CACHE.pop(root, None)
+    for key in [key for key in _CARD_CACHE if key[0] == root]:
+        _CARD_CACHE.pop(key, None)
+
+
+_CONFIG_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+
+
+def _config_cached(workspace: Path | str) -> dict[str, Any]:
+    path = bus_dir(workspace) / "config.json"
+    stamp = _stamp_cached(path)
+    key = str(path)
+    cached = _CONFIG_CACHE.get(key)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    config, status = read_json_checked(path)
+    value = config if status == "ok" and isinstance(config, dict) else {}
+    _CONFIG_CACHE[key] = (stamp, value)
+    return value
+
+
+_OVERLAY_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+
+
+def _normalize_overlay(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        return {"cards": {}, "defaults": {}}
+    cards = data.get("cards")
+    if isinstance(cards, dict):
+        return {
+            "cards": {str(k): v for k, v in cards.items() if isinstance(v, dict)},
+            "defaults": data.get("defaults") if isinstance(data.get("defaults"), dict) else {},
+        }
+    return {
+        "cards": {str(k): v for k, v in data.items()
+                  if isinstance(v, dict) and not str(k).startswith("_")},
+        "defaults": {},
+    }
+
+
+def _overlay_cached(workspace: Path | str) -> dict[str, Any]:
+    path = overlay_path(workspace)
+    stamp = _stamp_cached(path)
+    key = str(path)
+    cached = _OVERLAY_CACHE.get(key)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    value = _normalize_overlay(read_json(path, {}))
+    _OVERLAY_CACHE[key] = (stamp, value)
+    return value
+
+
+_STATS_CACHE: dict[str, tuple[tuple[int, int], dict[str, dict[str, Any]]]] = {}
+
+
+def _stats_cached(workspace: Path | str) -> dict[str, dict[str, Any]]:
+    path = outcomes_path(workspace)
+    stamp = _stamp_cached(path)
+    key = str(path)
+    cached = _STATS_CACHE.get(key)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    value = _stats_for(workspace)
+    _STATS_CACHE[key] = (stamp, value)
+    return value
+
+
+_PROBES_CACHE: dict[str, tuple[tuple[int, int], list[dict[str, Any]]]] = {}
+
+
+def _probes_cached(workspace: Path | str) -> list[dict[str, Any]]:
+    path = probes_path(workspace)
+    stamp = _stamp_cached(path)
+    key = str(path)
+    cached = _PROBES_CACHE.get(key)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    rows = load_probe_rows(workspace)
+    _PROBES_CACHE[key] = (stamp, rows)
+    return rows
+
+
+#: registry + overlay snapshot: merged entries and their BM25 index. The index
+#: build is the expensive part (~19 ms cold), and it is what turns repeated
+#: searches into tens of microseconds.
+_DOCUMENT_CACHE: dict[
+    str,
+    tuple[tuple[tuple[int, int], tuple[int, int]], list[dict[str, Any]], RouteIndex, dict[str, dict[str, Any]]],
+] = {}
+_DOCUMENT_CACHE_MAX = 32
+
+
+def _document(
+    workspace: Path | str,
+) -> tuple[list[dict[str, Any]], RouteIndex, dict[str, dict[str, Any]]]:
+    stamp = (
+        _stamp_cached(bus_dir(workspace) / "registry.json"),
+        _stamp_cached(overlay_path(workspace)),
+    )
+    key = str(workspace)
+    cached = _DOCUMENT_CACHE.get(key)
+    if cached is not None and cached[0] == stamp:
+        return cached[1], cached[2], cached[3]
+    raw_entries = load_entries(workspace)
+    overlay = _overlay_cached(workspace)
+    overlay_cards = overlay["cards"]
+    entries = [
+        merge_entry_overlay(entry, overlay_cards.get(str(entry.get("id"))))
+        for entry in raw_entries
+    ]
+    index = RouteIndex(entries)
+    by_id = {str(entry.get("id")): entry for entry in entries}
+    if len(_DOCUMENT_CACHE) >= _DOCUMENT_CACHE_MAX:
+        _DOCUMENT_CACHE.pop(next(iter(_DOCUMENT_CACHE)))
+    _DOCUMENT_CACHE[key] = (stamp, entries, index, by_id)
+    return entries, index, by_id
+
+
+#: Cards embed probe/outcomes/health, so they are cached by the stamps of the
+#: files that feed them; only the two dozen candidates of one search are built.
+_CARD_CACHE: dict[tuple[str, str], tuple[tuple[tuple[int, int], ...], dict[str, Any]]] = {}
+
+
+def _card_cached(
+    workspace: Path | str,
+    entry: dict[str, Any],
+    overlay: dict[str, Any],
+    stats: dict[str, dict[str, Any]],
+    probe_rows: list[dict[str, Any]],
+    signature: tuple[tuple[int, int], ...],
+) -> dict[str, Any]:
+    capability_id = str(entry.get("id") or "")
+    key = (str(workspace), capability_id)
+    cached = _CARD_CACHE.get(key)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    overlay_card = overlay["cards"].get(capability_id) or {}
+    probe = summarize_probe(capability_id, probe_rows, overlay_card.get("probe"))
+    card = build_card(entry, overlay_card, stats.get(capability_id), probe=probe)
+    if len(_CARD_CACHE) >= 4096:
+        _CARD_CACHE.clear()
+    _CARD_CACHE[key] = (signature, card)
+    return card
+
+
+# ---------------------------------------------------------------------------
 # cards
+
+
+#: Path availability changes rarely inside one host session; a 30 s TTL keeps
+#: the search hot path free of per-candidate filesystem stats.
+_HEALTH_CACHE: dict[tuple[str, str], tuple[bool, float]] = {}
+_HEALTH_TTL = 30.0
+_HEALTH_CACHE_MAX = 4096
 
 
 def _health(entry: dict[str, Any]) -> dict[str, Any]:
     if entry.get("type") == "cli-agent":
-        name = str(entry.get("canonical") or entry.get("name") or "")
-        available = bool(shutil.which(name))
+        key = ("agent", str(entry.get("canonical") or entry.get("name") or ""))
     else:
-        available = Path(str(entry.get("path") or "")).exists()
+        key = ("path", str(entry.get("path") or ""))
+    now = time.monotonic()
+    cached = _HEALTH_CACHE.get(key)
+    if cached is not None and cached[1] > now - _HEALTH_TTL:
+        available = cached[0]
+    else:
+        if key[0] == "agent":
+            available = bool(shutil.which(key[1]))
+        else:
+            available = bool(key[1]) and Path(key[1]).exists()
+        if len(_HEALTH_CACHE) >= _HEALTH_CACHE_MAX:
+            _HEALTH_CACHE.clear()
+        _HEALTH_CACHE[key] = (available, now)
     return {"available": available, "checked_at": now_iso()}
 
 
@@ -314,7 +528,7 @@ def _candidate_summary(card: dict[str, Any], score: float, reasons: list[str],
 
 #: Cross-language query augmentation: "off" | "single" | "two-stage".
 #: Kept as a module switch so the benchmark can measure each mode.
-AUGMENT_MODE = "single"
+AUGMENT_MODE = "two-stage"
 AUGMENT_DISCOUNT = 0.6
 
 
@@ -332,8 +546,9 @@ def search_capabilities(
     include_unavailable: bool = False,
     record_gap: bool = False,
 ) -> dict[str, Any]:
+    from .bilingual import augment_query
 
-    entries = load_entries(workspace)
+    entries, index, entry_by_id = _document(workspace)
     if not entries:
         return {
             "schema": SEARCH_SCHEMA,
@@ -346,18 +561,15 @@ def search_capabilities(
             "checked_at": now_iso(),
         }
 
-    config = read_json(bus_dir(workspace) / "config.json", {})
+    config = _config_cached(workspace)
     policy = config.get("routing") if isinstance(config, dict) else None
     policy = policy if isinstance(policy, dict) else {}
-    bus = bus_config(workspace)
-    overlay = load_overlay(workspace)
+    bus = config.get("bus") if isinstance(config, dict) else None
+    bus = bus if isinstance(bus, dict) else {}
+    overlay = _overlay_cached(workspace)
     defaults = overlay.get("defaults") or {}
-    stats = _stats_for(workspace)
-    cards = overlay.get("cards") or {}
-    entries = [
-        merge_entry_overlay(entry, cards.get(str(entry.get("id"))))
-        for entry in entries
-    ]
+    stats = _stats_cached(workspace)
+    probe_rows = _probes_cached(workspace)
 
     min_confidence = float(
         min_confidence if min_confidence is not None
@@ -375,8 +587,6 @@ def search_capabilities(
     pool_size = max(20, int(top) * 4)
     # Cross-language recall: a Chinese need must reach English descriptions and
     # the reverse. Term normalisation is deterministic and costs no tokens.
-    from .bilingual import augment_query
-
     mode = AUGMENT_MODE
     query_text = augment_query(need) if mode != "off" else need
     route_kwargs = dict(
@@ -387,12 +597,13 @@ def search_capabilities(
         min_score=float(policy.get("min_score") or 0.0),
         exclude_path_contains=policy.get("exclude_path_contains") or (),
         exclude_id_prefixes=policy.get("exclude_id_prefixes") or (),
+        index=index,
     )
     if mode == "single":
         pool = route(entries, query_text, **route_kwargs)
     else:
-        # Rank on the user's own words first; cross-language terms only
-        # widen the candidate pool so they never outrank a direct match.
+        # Rank on the user's own words first; cross-language terms only widen
+        # the candidate pool so they never outrank a direct match.
         pool = route(entries, need, **route_kwargs)
         if mode == "two-stage" and query_text != need:
             wide = route(entries, query_text, **route_kwargs)
@@ -403,22 +614,23 @@ def search_capabilities(
                     continue
                 merged.append({**item, "score": float(item.get("score") or 0.0) * float(AUGMENT_DISCOUNT)})
             pool = {**pool, "results": merged}
-    entry_by_id = {str(entry.get("id")): entry for entry in entries}
     raw_by_id = {str(item.get("id")): float(item.get("raw") or 0.0) for item in (pool.get("results") or [])}
     query_tokens = set(expand_query(query_text))
     query_intents = _query_intents(need)
     creation_intent = _creation_intent(need)
-    probe_rows = load_probe_rows(workspace)
+    card_signature = (
+        _stamp_cached(overlay_path(workspace)),
+        _stamp_cached(outcomes_path(workspace)),
+        _stamp_cached(probes_path(workspace)),
+    )
 
-    scored: list[tuple[float, dict[str, Any], list[str], list[str]]] = []
+    scored: list[tuple[float, dict[str, Any], list[str], list[str], float]] = []
     for item in pool.get("results") or []:
         capability_id = str(item.get("id"))
         entry = entry_by_id.get(capability_id)
         if not entry:
             continue
-        overlay_card = overlay["cards"].get(capability_id) or {}
-        probe = summarize_probe(capability_id, probe_rows, overlay_card.get("probe"))
-        card = build_card(entry, overlay_card, stats.get(capability_id), probe=probe)
+        card = _card_cached(workspace, entry, overlay, stats, probe_rows, card_signature)
         if not include_unavailable and not (card.get("health") or {}).get("available", False):
             continue
         score = float(item.get("score") or 0.0)
@@ -1146,6 +1358,7 @@ def record_outcome(
         "notes": notes,
     }
     append_jsonl(outcomes_path(workspace), row)
+    invalidate_caches(workspace)
     return row
 
 
@@ -1180,6 +1393,137 @@ def list_gaps(workspace: Path | str, limit: int = 50) -> dict[str, Any]:
 
 PLAN_SCHEMA = "caprouter.capability-plan.v1"
 
+#: Clause boundary used to split a composite task written as one sentence.
+_CLAUSE_SPLIT_RE = re.compile(r"[，,;；\n]+")
+_LEADING_CONNECTORS = ("然后", "接着", "最后", "同时", "并且", "之后", "并", "再")
+
+
+def _split_clauses(text_value: str) -> list[str]:
+    clauses: list[str] = []
+    for part in _CLAUSE_SPLIT_RE.split(str(text_value or "")):
+        part = part.strip()
+        for prefix in _LEADING_CONNECTORS:
+            if part.startswith(prefix) and len(part) > len(prefix) + 1:
+                part = part[len(prefix):].strip()
+                break
+        if part:
+            clauses.append(part)
+    return clauses
+
+
+def _intent_hits(text_value: str) -> list[tuple[int, str]]:
+    lowered = normalize_text(text_value)
+    hits: list[tuple[int, str]] = []
+    for intent, hints in _INTENT_HINTS.items():
+        for hint in hints:
+            position = lowered.rfind(str(hint).lower())
+            if position >= 0:
+                hits.append((position, intent))
+    return hits
+
+
+def _dominant_intent(text_value: str) -> str | None:
+    hits = _intent_hits(text_value)
+    return max(hits)[1] if hits else None
+
+
+def _ordered_intents(text_value: str) -> list[str]:
+    hits = sorted(_intent_hits(text_value), key=lambda item: (-item[0], item[1]))
+    seen: list[str] = []
+    for _position, intent in hits:
+        if intent not in seen:
+            seen.append(intent)
+    return seen
+
+
+def decompose_task(need: str) -> list[dict[str, Any]]:
+    """Split one composite task string into per-capability subtasks.
+
+    A caller that writes one sentence ("write the story, remove the AI tone,
+    then fact-check it") should not have to know that the bus can plan several
+    capabilities. Splitting is deterministic: clause boundaries first, then
+    distinct action intents within a single clause.
+    """
+    clauses = _split_clauses(need)
+    if len(clauses) >= 2:
+        return [{"need": clause, "intent": _dominant_intent(clause)} for clause in clauses]
+    intents = _ordered_intents(need)
+    if len(intents) >= 2:
+        return [{"need": need, "intent": intent} for intent in intents]
+    return []
+
+
+def _annotate_plan(
+    plan: dict[str, Any],
+    annotate: Any,
+    host: str,
+    workspace: Path | str,
+) -> None:
+    annotated = annotate(
+        {"selected": plan.get("selected"), "candidates": plan.get("candidates") or []},
+        host=host,
+        workspace=workspace,
+    )
+    plan["selected"] = annotated.get("selected")
+    plan["candidates"] = annotated.get("candidates") or []
+    for key in ("host_warning", "selected_original", "selection_adjusted",
+                "confidence_original"):
+        if key in annotated:
+            plan[key] = annotated[key]
+
+
+def finalize_plan(
+    plans: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+    """Make the plan distinct, then flatten it for the caller.
+
+    Two subtasks may legitimately need one capability; a plan that offers the
+    same id three times looks like "you can only call one thing" to a caller.
+    Prefer a distinct candidate when the subtask has one above the bus floor,
+    otherwise keep the shared selection (never invent a weaker match).
+    """
+    used: set[str] = set()
+    recommended: list[dict[str, Any]] = []
+    review: list[str] = []
+    for plan in plans:
+        if plan.get("decision") != "select":
+            review.append(plan["need"])
+            continue
+        selected = plan.get("selected") or {}
+        capability_id = str(selected.get("id") or "")
+        if capability_id and capability_id in used:
+            alternative = next(
+                (
+                    candidate
+                    for candidate in (plan.get("candidates") or [])
+                    if str(candidate.get("id") or "") not in used
+                    and float(candidate.get("score") or 0.0) >= DEFAULT_MIN_CONFIDENCE
+                ),
+                None,
+            )
+            if alternative is not None:
+                selected = alternative
+                plan["selected"] = alternative
+                plan["confidence"] = alternative.get("score")
+            else:
+                plan["decision"] = "abstain"
+                review.append(plan["need"])
+                continue
+        capability_id = str(selected.get("id") or "")
+        if not capability_id:
+            review.append(plan["need"])
+            continue
+        used.add(capability_id)
+        recommended.append(
+            {
+                "need": plan["need"],
+                "id": capability_id,
+                "decision": plan.get("decision"),
+                "confidence": plan.get("confidence"),
+            }
+        )
+    return recommended, [str(item["id"]) for item in recommended], review
+
 
 def plan_capabilities(
     workspace: Path | str,
@@ -1205,9 +1549,9 @@ def plan_capabilities(
     """
     cleaned: list[str] = []
     for item in needs:
-        text = str(item or "").strip()
-        if text and text not in cleaned:
-            cleaned.append(text)
+        text_value = str(item or "").strip()
+        if text_value and text_value not in cleaned:
+            cleaned.append(text_value)
 
     limit = max(1, int(top))
     plans: list[dict[str, Any]] = []
@@ -1236,34 +1580,88 @@ def plan_capabilities(
             }
         )
 
-    recommended: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for plan in plans:
-        # Abstaining subtasks must never be presented as a choice: the bus
-        # contract says an abstain is not a selection.
-        if plan.get("decision") != "select":
-            continue
-        chosen = plan.get("selected") or {}
-        candidate = chosen.get("id")
-        if not candidate or candidate in seen:
-            continue
-        seen.add(str(candidate))
-        recommended.append(
-            {
-                "need": plan["need"],
-                "id": candidate,
-                "decision": plan.get("decision"),
-                "confidence": plan.get("confidence"),
-            }
-        )
-
+    # Abstaining subtasks must never be presented as a choice: the bus
+    # contract says an abstain is not a selection.
+    recommended, selected_ids, review = finalize_plan(plans)
     return {
         "schema": PLAN_SCHEMA,
         "needs": cleaned,
         "plans": plans,
         "recommended": recommended,
-        "selected_ids": [str(item["id"]) for item in recommended],
-        "review": [plan["need"] for plan in plans if plan.get("decision") != "select"],
+        "selected_ids": selected_ids,
+        "review": review,
+        "count": len(plans),
+        "checked_at": now_iso(),
+    }
+
+
+def plan_task(
+    workspace: Path | str,
+    task: str,
+    *,
+    top: int = 3,
+    types: Iterable[str] | None = None,
+    capabilities: Iterable[str] | None = None,
+    domains: Iterable[str] | None = None,
+    min_confidence: float | None = None,
+    min_margin: float | None = None,
+    min_coverage: float | None = None,
+    include_unavailable: bool = False,
+) -> dict[str, Any] | None:
+    """Turn one composite sentence into a multi-capability plan.
+
+    Returns ``None`` when the task has a single intent, so the caller keeps the
+    plain search contract.
+    """
+    subtasks = decompose_task(task)
+    if len(subtasks) < 2:
+        return None
+    plans: list[dict[str, Any]] = []
+    for subtask in subtasks:
+        need = str(subtask["need"])
+        intent = subtask.get("intent")
+        result = search_capabilities(
+            workspace,
+            need,
+            top=max(4, int(top)),
+            types=types,
+            capabilities=[intent] if intent else capabilities,
+            domains=domains,
+            min_confidence=min_confidence,
+            min_margin=min_margin,
+            min_coverage=min_coverage,
+            include_unavailable=include_unavailable,
+        )
+        selected = result.get("selected")
+        if selected is None and result.get("decision") == "select":
+            selected = (result.get("candidates") or [None])[0]
+        if selected is None and intent and (result.get("candidates") or []):
+            # The subtask explicitly asks for this capability role. When the
+            # only objection is that two same-role capabilities are close, the
+            # plan can still pick the better one; abstaining here means the
+            # caller never gets the second capability it asked for.
+            candidate = (result.get("candidates") or [])[0]
+            if float(result.get("confidence") or 0.0) >= 0.6:
+                selected = candidate
+        plans.append(
+            {
+                "need": need,
+                "intent": intent,
+                "decision": "select" if selected else "abstain",
+                "confidence": (selected or {}).get("score", result.get("confidence")),
+                "margin": result.get("margin"),
+                "selected": selected,
+                "candidates": (result.get("candidates") or [])[: max(1, int(top))],
+            }
+        )
+    recommended, selected_ids, review = finalize_plan(plans)
+    return {
+        "schema": PLAN_SCHEMA,
+        "needs": [subtask["need"] for subtask in subtasks],
+        "plans": plans,
+        "recommended": recommended,
+        "selected_ids": selected_ids,
+        "review": review,
         "count": len(plans),
         "checked_at": now_iso(),
     }

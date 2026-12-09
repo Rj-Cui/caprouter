@@ -121,8 +121,8 @@ class ArtifactExclusionTests(unittest.TestCase):
 
 
 class DefaultModeTests(unittest.TestCase):
-    def test_default_mode_is_single(self) -> None:
-        self.assertEqual(caps.AUGMENT_MODE, "single")
+    def test_default_mode_is_two_stage(self) -> None:
+        self.assertEqual(caps.AUGMENT_MODE, "two-stage")
 
 
 if __name__ == "__main__":

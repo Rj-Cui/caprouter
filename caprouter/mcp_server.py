@@ -16,7 +16,10 @@ from typing import Any
 from . import __version__
 from .audit import set_audit_workspace
 from .capabilities import (
+    _annotate_plan,
+    finalize_plan,
     plan_capabilities,
+    plan_task,
     get_capability,
     invoke_capability,
     list_gaps,
@@ -50,7 +53,7 @@ PROTOCOL_VERSION = "2025-06-18"
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "capability_search",
-        "description": "Find local capabilities for a task. Returns top candidates, confidence, or abstain.",
+        "description": "Find local capabilities for a task. Returns top candidates, confidence, or abstain; composite tasks also return one plan per capability.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -420,6 +423,7 @@ def _dispatch(
         needs = [str(item).strip() for item in (_as_list(args.get("needs")) or []) if str(item).strip()]
         if not task and not needs:
             raise ValueError("task or needs is required")
+        annotate = prefer_host_loadable if bool(args.get("prefer_host", True)) else annotate_search_result
         if needs:
             if task and task not in needs:
                 needs.insert(0, task)
@@ -439,35 +443,13 @@ def _dispatch(
             # Each subtask needs the same host verdict a single search gets,
             # otherwise a multi-task caller cannot tell whether the chosen
             # capability is loadable in the current host.
-            annotate = prefer_host_loadable if bool(args.get("prefer_host", True)) else annotate_search_result
             for item in plan.get("plans") or []:
-                annotated = annotate(
-                    {"selected": item.get("selected"), "candidates": item.get("candidates") or []},
-                    host=host,
-                    workspace=workspace,
-                )
-                item["selected"] = annotated.get("selected")
-                item["candidates"] = annotated.get("candidates") or []
-                for key in ("host_warning", "selected_original"):
-                    if key in annotated:
-                        item[key] = annotated[key]
-            plan["current_host"] = host
-            recommended = []
-            seen: set[str] = set()
-            for item in plan.get("plans") or []:
-                if item.get("decision") != "select":
-                    continue
-                chosen = item.get("selected") or {}
-                capability_id = chosen.get("id")
-                if not capability_id or capability_id in seen:
-                    continue
-                seen.add(capability_id)
-                recommended.append(
-                    {"need": item.get("need"), "id": capability_id,
-                     "decision": item.get("decision"), "confidence": item.get("confidence")}
-                )
+                _annotate_plan(item, annotate, host, workspace)
+            recommended, selected_ids, review = finalize_plan(plan.get("plans") or [])
             plan["recommended"] = recommended
-            plan["selected_ids"] = [item["id"] for item in recommended]
+            plan["selected_ids"] = selected_ids
+            plan["review"] = review
+            plan["current_host"] = host
             return plan
         result = search_capabilities(
             workspace,
@@ -482,9 +464,29 @@ def _dispatch(
             include_unavailable=bool(args.get("include_unavailable")),
             record_gap=bool(args.get("record_gap")),
         )
-        if bool(args.get("prefer_host", True)):
-            return prefer_host_loadable(result, host=host, workspace=workspace)
-        return annotate_search_result(result, host=host, workspace=workspace)
+        annotations = annotate(result, host=host, workspace=workspace)
+        plans = plan_task(
+            workspace,
+            task,
+            top=int(args.get("top") or 3),
+            types=_as_list(args.get("types")),
+            capabilities=_as_list(args.get("capabilities")),
+            domains=_as_list(args.get("domains")),
+            min_confidence=args.get("min_confidence"),
+            min_margin=args.get("min_margin"),
+            min_coverage=args.get("min_coverage"),
+            include_unavailable=bool(args.get("include_unavailable")),
+        )
+        if plans is not None:
+            for item in plans.get("plans") or []:
+                _annotate_plan(item, annotate, host, workspace)
+            recommended, selected_ids, review = finalize_plan(plans.get("plans") or [])
+            annotations["plans"] = plans.get("plans") or []
+            annotations["recommended"] = recommended
+            annotations["selected_ids"] = selected_ids
+            annotations["review"] = review
+            annotations["current_host"] = host
+        return annotations
     if name == "capability_discover":
         query = str(args.get("query") or "").strip()
         if not query:
