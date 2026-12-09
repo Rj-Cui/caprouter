@@ -175,6 +175,7 @@ def invalidate_caches(workspace: Path | str | None = None) -> None:
         _STAMP_CACHE.clear()
         _DOCUMENT_CACHE.clear()
         _CARD_CACHE.clear()
+        _RESULT_CACHE.clear()
         return
     root = str(Path(workspace))
     for key in [key for key in _STAMP_CACHE if key.startswith(root)]:
@@ -182,6 +183,8 @@ def invalidate_caches(workspace: Path | str | None = None) -> None:
     _DOCUMENT_CACHE.pop(root, None)
     for key in [key for key in _CARD_CACHE if key[0] == root]:
         _CARD_CACHE.pop(key, None)
+    for key in [key for key in _RESULT_CACHE if key[0] == root]:
+        _RESULT_CACHE.pop(key, None)
 
 
 _CONFIG_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
@@ -300,6 +303,63 @@ def _document(
 #: Cards embed probe/outcomes/health, so they are cached by the stamps of the
 #: files that feed them; only the two dozen candidates of one search are built.
 _CARD_CACHE: dict[tuple[str, str], tuple[tuple[tuple[int, int], ...], dict[str, Any]]] = {}
+
+
+#: Search results are pure functions of (registry, Cards, outcomes, probes,
+#: query). A local bus answers the same few needs repeatedly (the planner and
+#: the agent often ask twice), so the result is memoised for one file-stamp
+#: generation. Callers get a copy: host annotation rewrites candidates in place.
+_RESULT_CACHE: dict[tuple[Any, ...], tuple[tuple[tuple[int, int], ...], dict[str, Any]]] = {}
+_RESULT_CACHE_MAX = 256
+
+
+def _workspace_signature(workspace: Path | str) -> tuple[tuple[int, int], ...]:
+    return (
+        _stamp_cached(bus_dir(workspace) / "registry.json"),
+        _stamp_cached(overlay_path(workspace)),
+        _stamp_cached(bus_dir(workspace) / "config.json"),
+        _stamp_cached(outcomes_path(workspace)),
+        _stamp_cached(probes_path(workspace)),
+    )
+
+
+def _copy_result(result: dict[str, Any]) -> dict[str, Any]:
+    selected = result.get("selected")
+    return {
+        **result,
+        "selected": dict(selected) if isinstance(selected, dict) else selected,
+        "candidates": [dict(item) for item in (result.get("candidates") or [])],
+        "thresholds": dict(result.get("thresholds") or {}),
+        "checked_at": now_iso(),
+    }
+
+
+def _result_key(
+    workspace: Path | str,
+    need: str,
+    top: int,
+    types: Iterable[str] | None,
+    capabilities: Iterable[str] | None,
+    domains: Iterable[str] | None,
+    min_confidence: float | None,
+    min_margin: float | None,
+    min_coverage: float | None,
+    include_unavailable: bool,
+) -> tuple[Any, ...]:
+    return (
+        str(workspace),
+        need,
+        int(top),
+        tuple(sorted(str(item) for item in types)) if types else (),
+        tuple(sorted(str(item) for item in capabilities)) if capabilities else (),
+        tuple(sorted(str(item) for item in domains)) if domains else (),
+        min_confidence,
+        min_margin,
+        min_coverage,
+        bool(include_unavailable),
+        AUGMENT_MODE,
+    )
+
 
 
 def _card_cached(
@@ -548,6 +608,16 @@ def search_capabilities(
 ) -> dict[str, Any]:
     from .bilingual import augment_query
 
+    cache_key = None
+    if not record_gap:
+        cache_key = _result_key(
+            workspace, need, top, types, capabilities, domains,
+            min_confidence, min_margin, min_coverage, include_unavailable,
+        )
+        cached = _RESULT_CACHE.get(cache_key)
+        if cached is not None and cached[0] == _workspace_signature(workspace):
+            return _copy_result(cached[1])
+
     entries, index, entry_by_id = _document(workspace)
     if not entries:
         return {
@@ -753,6 +823,10 @@ def search_capabilities(
             tried=[item.get("id") for item in candidates],
             workaround="",
         )
+    if cache_key is not None:
+        if len(_RESULT_CACHE) >= _RESULT_CACHE_MAX:
+            _RESULT_CACHE.clear()
+        _RESULT_CACHE[cache_key] = (_workspace_signature(workspace), _copy_result(result))
     return result
 
 
