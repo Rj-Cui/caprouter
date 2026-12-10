@@ -12,8 +12,9 @@
 
     The version is read from [project] version in pyproject.toml.
 
-    The script packages only allowlisted entries, so .git/, .github/, tests/, eval/, build/,
-    *.egg-info/, __pycache__/, dist/, workspace/, .caprouter/ never enter the archive.
+    The script packages only allowlisted entries, so .git/, .github/, build/, *.egg-info/,
+    __pycache__/, dist/, workspace/ and .caprouter/ never enter the archive. Tests and eval
+    cases are allowlisted so the release zip can run its own test suite.
 
     Exit codes: 0 on success, 1 on failure.
 #>
@@ -345,7 +346,7 @@ try {
     $notes.Add('')
     $notes.Add('## Not included')
     $notes.Add('')
-    $notes.Add('`.git/`, `.github/`, `tests/`, `eval/`, `build/`, `*.egg-info/`, `__pycache__/`, `dist/`, `workspace/`, `.caprouter/` and other development or runtime directories never enter the release archive.')
+    $notes.Add('`.git/`, `.github/`, `build/`, `*.egg-info/`, `__pycache__/`, `dist/`, `workspace/`, `.caprouter/` and other development or runtime directories never enter the release archive; `tests/` and `eval/` are included so the zip can run its own checks.')
     $notes.Add('')
     $notes.Add('See `docs/install-windows.md` for installation details.')
     $notes.Add('')

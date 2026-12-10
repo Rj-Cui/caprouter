@@ -398,4 +398,4 @@ caprouter synthesize refine --candidate <slug> --method adapter --agent codebudd
 ## 17. Next steps
 
 For priorities and acceptance metrics see `CHANGELOG.md`. The separate roadmap
-document was retired in 0.8.0; active work is tracked in the changelog.
+document was retired in 0.7.4; active work is tracked in the changelog.

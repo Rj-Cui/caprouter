@@ -5,7 +5,7 @@ CLI agents and knowledge documents already on your machine, then route a task to
 capability, invoke it, verify the result and record the outcome — over MCP or a
 zero-dependency CLI.
 
-Version 0.8.0. No third-party Python dependencies; Python 3.11+.
+Version 0.7.4. No third-party Python dependencies; Python 3.11+.
 
 ## The problem
 
@@ -86,13 +86,13 @@ single-stage mode saturated every score at 1.0 and abstained on normal queries.
 Measured on a 200-entry local registry (Windows, Python 3.11), same workspace and same
 queries, old 0.7.3 code versus this version:
 
-| Path | 0.7.3 | 0.8.0 | Speedup |
+| Path | 0.7.3 | 0.7.4 | Speedup |
 |---|---|---|---|
 | `route()`: BM25 over the registry | 9.9 ms | 0.067 ms | **148×** |
 | `search_capabilities()`, repeated need | 10.6 ms | 0.040 ms | **265×** |
 | `search_capabilities()`, first-seen need | 11.3 ms | ~1.6 ms | ~7× |
 | MCP `capability_search` call | 13.5 ms | 0.37 ms | **37×** |
-| Registry scan (208-entry library) | ~3.0 s (0.7.3 patch) | ~0.5 s | ~6× |
+| Registry scan (200-entry library) | ~3.0 s (0.7.3 patch) | ~0.5 s | ~6× |
 
 The route engine no longer rebuilds token counts, document frequencies or normalised text
 per query: a precomputed index is cached per registry generation, and a search result is

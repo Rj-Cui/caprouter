@@ -1,6 +1,6 @@
 {
   "name": "caprouter-mcp",
-  "version": "0.8.0",
+  "version": "0.7.4",
   "private": true,
   "description": "DeepSeek Harness bundle for CapRouter: exposes the local capability ledger over MCP so an agent can search, inspect, probe, install and verify local skills, plugins, MCP servers and scripts.",
   "license": "MIT",

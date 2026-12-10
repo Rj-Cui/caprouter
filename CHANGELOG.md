@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 — 2026-12-09
+## 0.7.4 — 2026-12-10
 
 ### Routing and multi-capability
 
@@ -41,7 +41,7 @@
 - `SKILL.md` entry stays inside the 2048-byte contract (2027 B) while documenting composite
   tasks and `selected_ids`.
 
-### Unreleased — earlier work folded into 0.8.0
+### Unreleased — earlier work folded into 0.7.4
 
 ### Added
 

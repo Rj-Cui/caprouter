@@ -1,6 +1,6 @@
 {
   "name": "caprouter",
-  "version": "0.8.0",
+  "version": "0.7.4",
   "description": "Local capability ledger for AI agents: discover, route, probe, invoke and verify the skills, plugins, MCP servers and CLI agents already installed on your machine, with deterministic acceptance checks, outcome history and a local installer.",
   "author": {
     "name": "CapRouter"
